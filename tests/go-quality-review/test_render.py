@@ -297,6 +297,55 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("| fixed in source | F1, F2 |", result.stdout)
 
+    def test_linked_classifications_must_describe_the_same_relationship(self):
+        for disposition, origin, valid in (
+            ("still_open", "carried_forward", True),
+            ("fixed_in_source", "carried_forward", False),
+            ("shipped", "carried_forward", False),
+            ("superseded", "carried_forward", False),
+            ("unverified", "carried_forward", False),
+            ("still_open", "fix_consequence", True),
+            ("still_open", "new_feature", False),
+            ("shipped", "pre_existing", False),
+            ("unverified", "unknown", False),
+            ("shipped", "other_change", False),
+        ):
+            with self.subTest(disposition=disposition, origin=origin):
+                rec = {"prior": [{"id": "F1", "disposition": disposition, "current_ids": ["F1"],
+                                  "evidence": "Checked the original trigger."}],
+                       "current": [{"id": "F1", "origin": origin, "prior_ids": ["F1"],
+                                    "evidence": "Traced the change in the handler."}]}
+                result = self.compare(overall(), overall(), rec)
+                self.assertEqual(result.returncode, 0 if valid else 2, result.stderr)
+                if not valid:
+                    self.assertIn(origin, result.stderr)
+
+    def test_comparison_requires_comparable_record_scopes(self):
+        full = overall()
+        changeset = dict(full, mode="changeset", findings=[])
+        full["findings"] = []
+        topic = dict(record(), findings=[])
+        rec = {"prior": [], "current": []}
+        self.render(changeset)
+        for current, prior, side in ((full, topic, "prior"), (full, changeset, "prior"),
+                                     (changeset, full, "current")):
+            with self.subTest(side=side, prior=prior["report"]):
+                result = self.compare(current, prior, rec)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(side, result.stderr)
+                self.assertIn("code-area", result.stderr)
+
+    def test_index_ids_cannot_be_confused_with_a_list_of_links(self):
+        ids = ["P1, P2", "P1", "P2"]
+        prior = {"scope": "old snapshot", "findings": [{"id": i, "title": "Old finding"} for i in ids]}
+        rec = {"prior": [{"id": i, "disposition": "still_open", "current_ids": ["F1"] if i == ids[0] else [],
+                          "evidence": "Checked handler."} for i in ids],
+               "current": [{"id": "F1", "origin": "carried_forward", "prior_ids": [ids[0]],
+                            "evidence": "Same handler."}]}
+        result = self.compare(overall(), prior, rec)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(ids[0], result.stderr)
+
     def test_incomplete_or_invalid_comparisons_never_replace_the_report(self):
         data = overall()
         prior = {"scope": "earlier snapshot", "findings": [{"id": "P1", "title": "Repeated cookie mapping"}]}

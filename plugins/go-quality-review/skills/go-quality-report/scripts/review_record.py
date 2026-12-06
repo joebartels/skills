@@ -217,16 +217,18 @@ def evidence_text(items):
 
 def comparison_rows(prior, current, reconciliation):
     """Validate the reviewer-authored crosswalk and project each audit's findings in record order."""
+    if current["report"] != "overall" or current["mode"] != "code-area":
+        raise ValueError("current comparison record must be an overall code-area audit")
     if isinstance(prior, dict) and "version" in prior:
         validate(prior)
+        if prior["report"] != "overall" or prior["mode"] != "code-area":
+            raise ValueError("prior comparison record must be an overall code-area audit")
     else:
         fields(prior, ("scope", "findings"))
         text(prior["scope"])
-        for finding in rows(prior["findings"]):
+        for finding in rows(prior["findings"], pattern=r"[A-Za-z0-9._-]+"):
             fields(finding, ("id", "title"))
             text(finding["title"])
-            if finding["id"] != " ".join(finding["id"].split()):
-                raise ValueError(f"ambiguous whitespace in prior ID: {finding['id']!r}")
 
     fields(reconciliation, ("prior", "current"))
 
@@ -258,9 +260,17 @@ def comparison_rows(prior, current, reconciliation):
                                         "pre_existing", "unknown"), "prior_ids")
     if prior_edges != {(old, new) for new, old in current_edges}:
         raise ValueError("prior/current links must reference existing IDs and agree in both directions")
+    dispositions = {item["id"]: item["disposition"] for item in reconciliation["prior"]}
     for item in reconciliation["current"]:
-        if item["origin"] == "carried_forward" and not item["prior_ids"]:
-            raise ValueError(f"{item['id']}: carried_forward requires a linked prior finding")
+        origin, links = item["origin"], item["prior_ids"]
+        if origin == "carried_forward":
+            if not links:
+                raise ValueError(f"{item['id']}: carried_forward requires a linked prior finding")
+            for ref in links:
+                if dispositions[ref] != "still_open":
+                    raise ValueError(f"{item['id']}: carried_forward conflicts with {ref} ({dispositions[ref]})")
+        elif links and origin != "fix_consequence":
+            raise ValueError(f"{item['id']}: {origin} cannot link prior findings")
     return prior_rows, current_rows
 
 
