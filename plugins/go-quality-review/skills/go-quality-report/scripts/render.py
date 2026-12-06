@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 
-from review_record import (DIMENSIONS, SEVERITIES, TOPICS, assessments, evidence_text,
+from review_record import (DIMENSIONS, SEVERITIES, TOPICS, assessments, comparison_rows, evidence_text,
                            load, project, severity, validate)
 
 
@@ -46,13 +46,15 @@ def consequences(finding, topic):
     return inline(" ".join(result))
 
 
-def render(data, topic=None):
+def render(data, topic=None, comparison=None):
     validate(data)
     topic = topic or data["report"]
     if topic != "overall" and topic not in TOPICS:
         raise ValueError(f"unknown topic: {topic}")
     if topic == "overall" and data["report"] != "overall":
         raise ValueError("a standalone record cannot produce an overall report")
+    if comparison is not None and topic != "overall":
+        raise ValueError("audit comparison requires an overall report")
     ledger, grade = project(data, topic)
     scoped_topics = [t for t in data["topics"] if topic == "overall" or t["id"] == topic]
     rationale = data["rationale"] if topic == "overall" else scoped_topics[0]["rationale"]
@@ -129,6 +131,16 @@ def render(data, topic=None):
             target = " → " + d["finding_id"] if "finding_id" in d else ""
             topics = "; ".join(TOPICS[name] for name in TOPICS if name in d["topics"])
             lines.append(f"- {d['id']} ({d['disposition']}{target}; {topics}): " + inline(d["title"] + " — " + d["reason"] + " " + evidence_text(d["evidence"])))
+    if comparison is not None:
+        prior, reconciliation = comparison
+        prior_rows, current_rows = comparison_rows(prior, data, reconciliation)
+        lines += ["", "## Previous audit comparison", "", "Prior scope: " + inline(prior["scope"]),
+                  "", "Current scope: " + inline(data["scope"]), "", "### Prior findings", ""]
+        lines += (table(("Prior ID", "Finding", "Disposition", "Current IDs", "Evidence"), prior_rows)
+                  if prior_rows else ["No prior findings."])
+        lines += ["", "### Current findings", ""]
+        lines += (table(("Current ID", "Finding", "Origin", "Prior IDs", "Evidence"), current_rows)
+                  if current_rows else ["No current findings."])
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -137,12 +149,18 @@ def main():
     parser.add_argument("record", type=Path)
     parser.add_argument("--topic", choices=tuple(TOPICS), help="render one topic from an overall record")
     parser.add_argument("--output", type=Path, help="write Markdown here; default stdout")
+    parser.add_argument("--prior", type=Path, help="prior review record or finding index for an overall audit comparison")
+    parser.add_argument("--reconciliation", type=Path, help="reviewer-authored prior dispositions and current origins")
     args = parser.parse_args()
+    if bool(args.prior) != bool(args.reconciliation):
+        parser.error("--prior and --reconciliation must be supplied together")
     try:
-        if args.output and (args.output.resolve() == args.record.resolve() or
-                            (args.output.exists() and args.output.samefile(args.record))):
-            raise ValueError("output must not overwrite the input record")
-        rendered = render(load(args.record), args.topic)
+        inputs = [args.record, args.prior, args.reconciliation] if args.prior else [args.record]
+        if args.output and any(args.output.resolve() == path.resolve() or
+                               (args.output.exists() and args.output.samefile(path)) for path in inputs):
+            raise ValueError("output must not overwrite an input file")
+        comparison = (load(args.prior), load(args.reconciliation)) if args.prior else None
+        rendered = render(load(args.record), args.topic, comparison)
         if args.output:
             args.output.write_text(rendered, encoding="utf-8")
         else:

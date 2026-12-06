@@ -234,6 +234,172 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(VALIDATOR.check_report(result.stdout, CONTRACT), [])
 
+    def compare(self, data, prior, reconciliation, *args, script=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, links = Path(tmp) / "old.json", Path(tmp) / "links.json"
+            old.write_text(json.dumps(prior))
+            links.write_text(json.dumps(reconciliation))
+            return self.run_cli(data, "--prior", str(old), "--reconciliation", str(links), *args, script=script)
+
+    def test_installed_comparison_matches_causes_across_reused_ids_without_regrading(self):
+        data = overall()
+        prior = {"scope": "transport at old revision", "findings": [
+            {"id": "F1", "title": "Missing cookie expiration"}, {"id": "OLD-7", "title": "Repeated mapping"}]}
+        rec = {"prior": [
+            {"id": "F1", "disposition": "shipped", "current_ids": [], "evidence": "v2 includes the expiry correction."},
+            {"id": "OLD-7", "disposition": "still_open", "current_ids": ["F1"], "evidence": "The same three handlers remain."}],
+            "current": [{"id": "F1", "origin": "carried_forward", "prior_ids": ["OLD-7"], "evidence": "handler.go:42 maps A | B."}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / "installed"
+            shutil.copytree(SCRIPTS, installed)
+            result = self.compare(data, prior, rec, script=installed / "render.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(VALIDATOR.check_report(result.stdout, CONTRACT), [])
+        head, comparison = result.stdout.split("## Previous audit comparison")
+        self.assertEqual(head.rstrip(), self.render(data).rstrip())
+        self.assertIn("| F1 | Missing cookie expiration | shipped | — |", comparison)
+        self.assertIn("| OLD-7 | Repeated mapping | still open | F1 |", comparison)
+        self.assertIn(r"| F1 | Repeated cookie installation | carried forward | OLD-7 | handler.go:42 maps A \| B.", comparison)
+
+    def test_comparison_accepts_full_records_and_accounts_for_empty_sides(self):
+        prior = overall()
+        prior["scope"] = "transport before refactor"
+        data = overall()
+        data["findings"] = []
+        for disposition in ("fixed_in_source", "still_open", "superseded", "unverified"):
+            with self.subTest(disposition=disposition):
+                rec = {"prior": [{"id": "F1", "disposition": disposition, "current_ids": [], "evidence": "See transport trace."}],
+                       "current": []}
+                result = self.compare(data, prior, rec)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("No current findings.", result.stdout)
+                self.assertEqual(VALIDATOR.check_report(result.stdout, CONTRACT), [])
+        prior["findings"] = []
+        rec = {"prior": [], "current": []}
+        self.assertIn("No prior findings.", self.compare(data, prior, rec).stdout)
+        data = overall()
+        for origin in ("new_feature", "other_change", "pre_existing", "unknown", "fix_consequence"):
+            with self.subTest(origin=origin):
+                rec["current"] = [{"id": "F1", "origin": origin, "prior_ids": [], "evidence": "See rev:handler.go trace."}]
+                result = self.compare(data, prior, rec)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"| {origin.replace('_', ' ')} | — |", result.stdout)
+
+    def test_fix_can_have_multiple_consequences(self):
+        data = overall()
+        data["findings"].append(finding("F2"))
+        prior = {"scope": "older revision", "findings": [{"id": "F3", "title": "Root defect"}]}
+        rec = {"prior": [{"id": "F3", "disposition": "fixed_in_source", "current_ids": ["F1", "F2"],
+                          "evidence": "Change abc removed the original trigger."}],
+               "current": [{"id": fid, "origin": "fix_consequence", "prior_ids": ["F3"],
+                            "evidence": "Change abc introduced this consequence."} for fid in ("F1", "F2")]}
+        result = self.compare(data, prior, rec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| fixed in source | F1, F2 |", result.stdout)
+
+    def test_linked_classifications_must_describe_the_same_relationship(self):
+        for disposition, origin, valid in (
+            ("still_open", "carried_forward", True),
+            ("fixed_in_source", "carried_forward", False),
+            ("shipped", "carried_forward", False),
+            ("superseded", "carried_forward", False),
+            ("unverified", "carried_forward", False),
+            ("still_open", "fix_consequence", True),
+            ("still_open", "new_feature", False),
+            ("shipped", "pre_existing", False),
+            ("unverified", "unknown", False),
+            ("shipped", "other_change", False),
+        ):
+            with self.subTest(disposition=disposition, origin=origin):
+                rec = {"prior": [{"id": "F1", "disposition": disposition, "current_ids": ["F1"],
+                                  "evidence": "Checked the original trigger."}],
+                       "current": [{"id": "F1", "origin": origin, "prior_ids": ["F1"],
+                                    "evidence": "Traced the change in the handler."}]}
+                result = self.compare(overall(), overall(), rec)
+                self.assertEqual(result.returncode, 0 if valid else 2, result.stderr)
+                if not valid:
+                    self.assertIn(origin, result.stderr)
+
+    def test_comparison_requires_comparable_record_scopes(self):
+        full = overall()
+        changeset = dict(full, mode="changeset", findings=[])
+        full["findings"] = []
+        topic = dict(record(), findings=[])
+        rec = {"prior": [], "current": []}
+        self.render(changeset)
+        for current, prior, side in ((full, topic, "prior"), (full, changeset, "prior"),
+                                     (changeset, full, "current")):
+            with self.subTest(side=side, prior=prior["report"]):
+                result = self.compare(current, prior, rec)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(side, result.stderr)
+                self.assertIn("code-area", result.stderr)
+
+    def test_index_ids_cannot_be_confused_with_a_list_of_links(self):
+        ids = ["P1, P2", "P1", "P2"]
+        prior = {"scope": "old snapshot", "findings": [{"id": i, "title": "Old finding"} for i in ids]}
+        rec = {"prior": [{"id": i, "disposition": "still_open", "current_ids": ["F1"] if i == ids[0] else [],
+                          "evidence": "Checked handler."} for i in ids],
+               "current": [{"id": "F1", "origin": "carried_forward", "prior_ids": [ids[0]],
+                            "evidence": "Same handler."}]}
+        result = self.compare(overall(), prior, rec)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(ids[0], result.stderr)
+
+    def test_incomplete_or_invalid_comparisons_never_replace_the_report(self):
+        data = overall()
+        prior = {"scope": "earlier snapshot", "findings": [{"id": "P1", "title": "Repeated cookie mapping"}]}
+        old = {"id": "P1", "disposition": "still_open", "evidence": "Same trace in both revisions.", "current_ids": ["F1"]}
+        new = {"id": "F1", "origin": "carried_forward", "evidence": "Same cause in handler.go.", "prior_ids": ["P1"]}
+        rec = {"prior": [old], "current": [new]}
+        variants = [
+            (None, rec), (prior, None), ({"scope": "x"}, rec), ({**prior, "findings": prior["findings"] * 2}, rec),
+            ({**prior, "findings": [{"id": "P1", "title": " "}]}, rec), ({**prior, "version": 9}, rec),
+            (prior, {**rec, "prior": []}), (prior, {**rec, "current": []}),
+            (prior, {**rec, "current": [new, new]}), (prior, {**rec, "prior": [old, old]}),
+            (prior, {**rec, "current": [dict(new, id="F9")]}), (prior, {**rec, "prior": [dict(old, id="P9")]}),
+            (prior, {**rec, "current": [dict(new, origin="existing-in-scope")]}),
+            (prior, {**rec, "prior": [dict(old, disposition="gone")]}), (prior, {**rec, "current": [dict(new, evidence=" ")]}),
+            (prior, {**rec, "prior": [dict(old, evidence=[])]}), (prior, {**rec, "prior": [dict(old, current_ids=[])]}),
+            (prior, {**rec, "current": [dict(new, prior_ids=["P1", "P1"])]}),
+            (prior, {**rec, "current": [dict(new, prior_ids=["P7"])]}),
+            (prior, {"prior": [dict(old, current_ids=[])], "current": [dict(new, prior_ids=[])]}),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "report.md"
+            output.write_text("previous report")
+            for i, (old_input, decision_input) in enumerate(variants):
+                with self.subTest(i=i):
+                    result = self.compare(data, old_input, decision_input, "--output", str(output))
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, "")
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertEqual(output.read_text(), "previous report")
+
+    def test_comparison_options_require_both_inputs_and_overall_output(self):
+        data = overall()
+        for opt in ("--prior", "--reconciliation"):
+            result = self.run_cli(data, opt, "missing.json")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("must be supplied together", result.stderr)
+        for data, args in ((data, ["--topic", CQ]), (record(), [])):
+            result = self.compare(data, {}, {}, *args)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("requires an overall report", result.stderr)
+
+    def test_comparison_output_cannot_overwrite_either_input_through_an_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old, rec = Path(tmp) / "prior.json", Path(tmp) / "reconciliation.json"
+            for path in [old, rec]:
+                path.write_text("{}")
+            for path in [old, rec]:
+                output = path.with_suffix(".alias")
+                os.link(path, output)
+                result = self.run_cli(overall(), "--prior", str(old), "--reconciliation", str(rec), "--output", str(output))
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("overwrite", result.stderr)
+                self.assertEqual(path.read_text(), "{}")
+
 
 if __name__ == "__main__":
     unittest.main()
