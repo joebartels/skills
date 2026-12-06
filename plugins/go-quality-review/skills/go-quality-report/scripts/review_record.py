@@ -215,6 +215,55 @@ def evidence_text(items):
     return "; ".join(f"{e['kind']}: {e['reference']} — {e['text']}" for e in items)
 
 
+def comparison_rows(prior, current, reconciliation):
+    """Validate the reviewer-authored crosswalk and project each audit's findings in record order."""
+    if isinstance(prior, dict) and "version" in prior:
+        validate(prior)
+    else:
+        fields(prior, ("scope", "findings"))
+        text(prior["scope"])
+        for finding in rows(prior["findings"]):
+            fields(finding, ("id", "title"))
+            text(finding["title"])
+            if finding["id"] != " ".join(finding["id"].split()):
+                raise ValueError(f"ambiguous whitespace in prior ID: {finding['id']!r}")
+
+    fields(reconciliation, ("prior", "current"))
+
+    def side(name, findings, classification, allowed, links):
+        entries = {}
+        edges = set()
+        for item in rows(reconciliation[name]):
+            fields(item, ("id", classification, links, "evidence"))
+            choice(item[classification], allowed)
+            text(item["evidence"])
+            unique(array(item[links]))
+            entries[item["id"]] = item
+            edges.update((item["id"], ref) for ref in item[links])
+        expected = {f["id"] for f in findings}
+        if expected != entries.keys():
+            raise ValueError(f"{name} reconciliation: missing IDs {sorted(expected - entries.keys())}; "
+                             f"unknown IDs {sorted(entries.keys() - expected)}")
+        result = []
+        for finding in findings:
+            item = entries[finding["id"]]
+            result.append((finding["id"], finding["title"], item[classification].replace("_", " "),
+                           ", ".join(item[links]) or "—", item["evidence"]))
+        return result, edges
+
+    prior_rows, prior_edges = side("prior", prior["findings"], "disposition",
+                                   ("fixed_in_source", "shipped", "still_open", "superseded", "unverified"), "current_ids")
+    current_rows, current_edges = side("current", current["findings"], "origin",
+                                       ("carried_forward", "fix_consequence", "new_feature", "other_change",
+                                        "pre_existing", "unknown"), "prior_ids")
+    if prior_edges != {(old, new) for new, old in current_edges}:
+        raise ValueError("prior/current links must reference existing IDs and agree in both directions")
+    for item in reconciliation["current"]:
+        if item["origin"] == "carried_forward" and not item["prior_ids"]:
+            raise ValueError(f"{item['id']}: carried_forward requires a linked prior finding")
+    return prior_rows, current_rows
+
+
 def project(data, topic):
     """Project validated canonical causes; never add together card counts or grades."""
     selected = [t for t in data["topics"] if topic == "overall" or t["id"] == topic]

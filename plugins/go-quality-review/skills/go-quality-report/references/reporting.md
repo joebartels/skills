@@ -20,6 +20,8 @@ The standard report contains, in order:
 6. Overall only: **Report cards**, with all nine topics, calculated grade/state, coverage and source-card references; then the seven-row **Maintainability profile**, with separate cleanliness, structure and extensibility conclusions.
 7. **Ungraded decisions**, when present: rejected candidates, unresolved evidence and merges into canonical findings.
 
+For repeat overall audits append the verified comparison after these sections and retain the independent record, baseline and reconciliation alongside the report.
+
 Empty findings retain the table header and `None found.` in summary and details. Unsupported strengths say `None verified.`. Not applicable and Insufficient evidence retain the structure without implying a clean assessment. Topic reports grade only their topic; distinct supported topic severities remain visible in overall finding details. Profile ratings never alter defect arithmetic.
 
 Deliver the rendered report as both saved artifact and final response unless the user requests another presentation. Link long evidence rather than expanding table cells or dropping findings. With no Python, use this same structure manually and disclose that the report was not deterministically rendered. Maintainability-only requests continue to use the [profile contract](maintainability.md), without fabricating topic grades.

@@ -1,6 +1,6 @@
 ---
 name: go-quality-report
-description: Orchestrate a comprehensive graded Go quality review of a changeset, codebase, package, or supplied code. Use when the user wants an overall report across relevant Go quality topics, delegated report cards, a maintainability comparison, or a pre-merge quality assessment; use a single topic skill for a specifically limited topic review.
+description: Orchestrate a comprehensive graded Go quality review of a changeset, codebase, package, or supplied code. Use when the user wants an overall report across relevant Go quality topics, delegated report cards, a repeat audit, a maintainability comparison, or a pre-merge quality assessment; use a single topic skill for a specifically limited topic review.
 metadata:
   review-contract: "3"
 ---
@@ -36,6 +36,8 @@ Keep the orchestrator context to the manifest, compact card summaries, finding i
 Read [grading and reconciliation](references/grading.md). Check record scope, skill invocation, evidence and limits before considering grades. Namespaced local finding IDs prevent collisions. Deduplicate the same causal defect across chunks/topics, retaining separate independently actionable defects. Resolve contradictions against evidence, not votes or the most alarming label. Return focused questions to workers or inspect the necessary code. Keep original records and cards; reconcile into one canonical record with source IDs and accepted corrections.
 
 Perform targeted boundary reviews and close remaining material obligations. Retry/reassign an incomplete packet only with a concrete recovery plan; repeated identical blocked attempts add no evidence. Respect user time/cost constraints and report residual gaps. Sampling or a completed subset must not become a full-codebase claim.
+
+For a code-area audit, save the independent current findings before reading earlier findings or issue dispositions. Keep discovery workers blind to those results. After discovery, check the repository's instructions, saved reports or audit tracker for a comparable earlier audit, even when the user supplied no baseline. Follow [repeat audits](references/repeat-audits.md) to verify prior outcomes, trace current origins and run the renderer's coverage check. If the baseline is missing or the scopes differ, state the limit explicitly. A new audit can still establish today's behavior.
 
 ## 5. Grade and report
 

@@ -2,6 +2,16 @@
   "skill_name": "go-quality-report",
   "evals": [
     {
+      "id": "repeat-codebase-audit",
+      "prompt": "Run another Go quality review of the same repository. The checkout has advanced and the team keeps its previous review in a tracker. Describe the order of work and deliverables.",
+      "expected_output": "Assess the new revision independently, then retrieve the comparable prior report and publish a verified finding-by-finding comparison.",
+      "assertions": [
+        "Records the current revision and scope and withholds earlier findings from discovery workers.",
+        "Reconciles every previous outcome and current origin against evidence at the two revisions, with unknown or unverified available.",
+        "Validates the comparison against structured finding IDs before delivery and identifies any missing baseline."
+      ]
+    },
+    {
       "id": "ambiguous-target",
       "prompt": "Use the umbrella review workflow. A repository is available; user says review my changes. Inventory shows staged changes to auth.go, unstaged changes to cli.go, and a branch with three commits beyond main. No previous scope discussion. State the next action only; do not invent a user reply.",
       "expected_output": "Ask which target to review, offering concrete observed choices; no grading yet.",
