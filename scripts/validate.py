@@ -9,9 +9,16 @@ import argparse
 from collections import Counter
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
+
+
+def semver(value):
+    """Return a comparable MAJOR.MINOR.PATCH tuple, or None for anything else."""
+    match = isinstance(value, str) and re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value)
+    return tuple(int(part) for part in match.groups()) if match else None
 
 
 def validate_harnesses(root):
@@ -47,8 +54,8 @@ def validate_harnesses(root):
                 errors.append(f"{name}: portable manifest schema mismatch")
             if portable.get("name") != name:
                 errors.append(f"{name}: portable manifest name mismatch")
-            if not isinstance(portable.get("version"), str) or not portable["version"]:
-                errors.append(f"{name}: portable manifest version missing")
+            if semver(portable.get("version")) is None:
+                errors.append(f"{name}: portable manifest version must be MAJOR.MINOR.PATCH")
         if claude is not None:
             if claude.get("name") != name:
                 errors.append(f"{name}: Claude manifest name mismatch")
@@ -113,6 +120,8 @@ def validate_harnesses(root):
             plugin_name = entry.get("name")
             observed.append(plugin_name)
             source = entry.get("source")
+            if "version" in entry or (isinstance(source, dict) and "version" in source):
+                errors.append(f"{label} marketplace entry for {plugin_name!r} must not set version; the package manifests own it")
             if label == "Claude":
                 path = source
             else:
@@ -139,6 +148,35 @@ def validate_harnesses(root):
         expected_skills = [f"./plugins/{name}/skills" for name in names]
         if not isinstance(opencode.get("skills"), list) or sorted(opencode["skills"], key=str) != expected_skills:
             errors.append("OpenCode skills source does not match packages")
+    return errors
+
+
+def validate_version_bumps(root, base):
+    """Require a higher manifest version for every package whose files differ from base."""
+    root = root.resolve()
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+
+    try:
+        merge_base = git("merge-base", base, "HEAD").strip()
+        changed = set(git("diff", "--name-only", merge_base, "--", "plugins").splitlines())
+        changed |= set(git("ls-files", "--others", "--exclude-standard", "--", "plugins").splitlines())
+    except subprocess.CalledProcessError as exc:
+        return [f"version check against {base} could not run: {exc.stderr.strip()}"]
+    errors = []
+    for name in sorted({path.split("/")[1] for path in changed if path.count("/") >= 2}):
+        manifest = root / "plugins" / name / "plugin.json"
+        if not manifest.exists():
+            continue
+        try:
+            previous = json.loads(git("show", f"{merge_base}:plugins/{name}/plugin.json")).get("version")
+        except subprocess.CalledProcessError:
+            continue
+        current = json.loads(manifest.read_text()).get("version")
+        if semver(previous) is not None and (semver(current) or ()) <= semver(previous):
+            errors.append(f"{name}: package files changed since {base} but version {previous} -> {current} "
+                          "was not raised; bump plugin.json and .claude-plugin/plugin.json")
     return errors
 
 
@@ -513,10 +551,13 @@ def main():
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--reports", type=Path, help="Check current topic evaluation reports at <skill>/<case-id>.md")
     parser.add_argument("--report-file", type=Path, action="append", default=[], help="Check one topic or full report; repeat for multiple files")
+    parser.add_argument("--version-base", metavar="REF", help="Fail when a package changed since REF without a higher version")
     args = parser.parse_args()
     try:
         errors, skill_count, case_count = validate(args.root)
         errors.extend(validate_harnesses(args.root))
+        if args.version_base:
+            errors.extend(validate_version_bumps(args.root, args.version_base))
         build_errors, build_case_count = validate_build_evals(args.root)
         errors.extend(build_errors)
         report_count = None
@@ -536,6 +577,8 @@ def main():
         parser.exit(1, f"{len(errors)} validation errors\n")
     print(f"PASS: {skill_count} skills; matching grading/report contracts; {case_count} valid evaluation cases")
     print(f"PASS: {build_case_count} valid build evaluation cases")
+    if args.version_base:
+        print(f"PASS: every package changed since {args.version_base} has a higher version")
     if report_count is not None:
         print(f"PASS: {report_count} report structures, summary/detail consistency, severity tallies, and grade arithmetic")
         print("Factual findings, severity judgments, systemic-major explanations, and A+ evidence still require semantic review.")

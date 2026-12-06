@@ -10,6 +10,10 @@ Keep candidate experiments and generated outputs outside the checkout until rete
 
 Possible future reuse is not sufficient justification. Retain an experimental artifact only if it is actually used by a retained skill or its evaluation; identify that consumer and integrate it into the relevant workflow. Before committing, review the final diff and remove orphaned scaffolding, archives and files that cannot meet this bar.
 
+## Versioning
+
+Every change to a file under `plugins/<package>/` must raise that package's semantic version in the same commit or PR. Set the identical version in `plugins/<package>/plugin.json` and `plugins/<package>/.claude-plugin/plugin.json`, and never add `version` to a marketplace entry. Claude Code and Codex cache installs by version, so an unchanged version hides the change from installed users. Before committing, run `python3 scripts/validate.py --version-base origin/main`. See [Versioning](README.md#versioning).
+
 ## Documentation
 
 Keep maintained documentation concise and evergreen. Include only guidance needed to use or develop the skills. Keep task history, status logs, review outcomes, and future proposals out of documentation. Use Git history for historical context when needed.

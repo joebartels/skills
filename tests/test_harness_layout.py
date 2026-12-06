@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -95,6 +96,23 @@ class HarnessLayoutTests(unittest.TestCase):
         )
         self.assertTrue(any("version" in error for error in self.errors()))
 
+    def test_manifest_version_must_be_semantic(self):
+        for version in ("", "1.0", "v1.0.0", "01.0.0", 1):
+            with self.subTest(version=version):
+                package(self.root, "go-quality-review", version=version)
+                self.assertTrue(any("MAJOR.MINOR.PATCH" in error for error in self.errors()))
+
+    def test_marketplace_entries_cannot_declare_a_competing_version(self):
+        for path, edit in ((".claude-plugin/marketplace.json", lambda e: e.update(version="0.1.0")),
+                           (".agents/plugins/marketplace.json", lambda e: e.update(version="0.1.0")),
+                           (".agents/plugins/marketplace.json", lambda e: e["source"].update(version="0.1.0"))):
+            with self.subTest(path=path):
+                catalogs(self.root, ["go-quality-review"])
+                catalog = json.loads((self.root / path).read_text())
+                edit(catalog["plugins"][0])
+                write_json(self.root / path, catalog)
+                self.assertTrue(any("must not set version" in error for error in self.errors()))
+
     def test_catalog_and_opencode_paths_must_resolve(self):
         catalogs(self.root, ["missing-package"])
         errors = self.errors()
@@ -142,6 +160,69 @@ class HarnessLayoutTests(unittest.TestCase):
         shutil.rmtree(self.root / "plugins/go-quality-review/skills/go-quality-report")
         errors, _, _ = load_validator().validate(self.root)
         self.assertTrue(any("Skill inventory" in error for error in errors))
+
+
+class VersionBumpTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        package(self.root, "go-quality-review")
+        package(self.root, "go-quality-build", skill="two")
+        catalogs(self.root, ["go-quality-build", "go-quality-review"])
+        self.git("init", "-q", "-b", "main")
+        self.commit("base")
+        self.git("checkout", "-q", "-b", "change")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def errors(self):
+        return load_validator().validate_version_bumps(self.root, "main")
+
+    def edit_skill(self):
+        skill = self.root / "plugins/go-quality-review/skills/one/SKILL.md"
+        skill.write_text(skill.read_text() + "More guidance.\n")
+
+    def test_unchanged_packages_need_no_bump(self):
+        (self.root / "README.md").write_text("Repository notes outside any package.\n")
+        self.commit("docs")
+        self.assertEqual([], self.errors())
+
+    def test_committed_package_change_without_bump_is_rejected(self):
+        self.edit_skill()
+        self.commit("edit skill")
+        errors = self.errors()
+        self.assertEqual(1, len(errors))
+        self.assertIn("go-quality-review", errors[0])
+
+    def test_uncommitted_and_untracked_changes_are_checked(self):
+        self.edit_skill()
+        self.assertTrue(self.errors())
+        self.git("checkout", "--", ".")
+        (self.root / "plugins/go-quality-review/skills/one/notes.md").write_text("New file.\n")
+        self.assertTrue(self.errors())
+
+    def test_raised_version_passes_and_lower_or_equal_fails(self):
+        self.edit_skill()
+        for version, ok in (("0.1.0", False), ("0.0.9", False), ("0.1.1", True), ("0.2.0", True), ("1.0.0", True)):
+            with self.subTest(version=version):
+                package(self.root, "go-quality-review", version=version)
+                self.edit_skill()
+                self.assertEqual(ok, not self.errors())
+
+    def test_new_package_needs_no_baseline(self):
+        package(self.root, "another-package", skill="three")
+        self.assertEqual([], self.errors())
+
+    def test_unknown_base_is_reported(self):
+        errors = load_validator().validate_version_bumps(self.root, "no-such-ref")
+        self.assertTrue(any("could not run" in error for error in errors))
 
 
 if __name__ == "__main__":

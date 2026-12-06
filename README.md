@@ -48,13 +48,17 @@ From this repository root, `opencode.json` adds `./plugins/go-quality-review/ski
 
 OpenCode v2 resolves a relative `skills` source from the **active working directory**, even if a config was found elsewhere. Use an absolute path for cross-project use, or copy selected skill directories into one of its [discovered skills directories](https://opencode.ai/v2/docs/skills/). A skills-only collection does not need executable OpenCode plugin code.
 
+### OpenChamber
+
+[OpenChamber](https://github.com/openchamber/openchamber) runs its agents through OpenCode, so it uses the OpenCode v2 setup above rather than a manifest of its own. Its desktop, web and CLI builds bundle their own OpenCode, while its VS Code extension uses your installed OpenCode CLI. Whichever OpenCode it runs must support the v2 `skills` sources. Outside this repository, use the absolute path in your user-level OpenCode config.
+
 ## Develop and validate
 
 Use Python 3.10+ and install the development dependency before running the repository validator. From the repository root:
 
 ```sh
 python3 -m pip install -r requirements-dev.txt
-python3 scripts/validate.py
+python3 scripts/validate.py --version-base origin/main
 python3 -m unittest discover -s tests -p 'test*.py'
 python3 -m unittest discover -s tests/go-quality-build -p 'test_*.py'
 python3 tests/go-quality-review/test_layout.py
@@ -64,11 +68,21 @@ claude plugin validate ./plugins/go-quality-build
 claude plugin validate .
 ```
 
-The Python validator checks skill frontmatter and local references, shared Go review contracts and evaluation fixtures, build evaluation suites, plus harness manifests and catalog paths. The calculator tests check the grade arithmetic. These are structural checks; behavior prompts under `tests/go-quality-review/` and `tests/go-quality-build/` require separate model runs and independent review. `claude plugin validate` checks Claude's package and marketplace formats. OpenCode v2 loading and Codex installation require a session in those harnesses.
+The Python validator checks skill frontmatter and local references, shared Go review contracts and evaluation fixtures, build evaluation suites, plus harness manifests and catalog paths. The calculator tests check the grade arithmetic. These are structural checks; behavior prompts under `tests/go-quality-review/` and `tests/go-quality-build/` require separate model runs and independent review. `claude plugin validate` checks Claude's package and marketplace formats. OpenCode v2 and OpenChamber loading and Codex installation require a session in those harnesses.
 
 To add a skill to an existing package, create `skills/<unique-id>/SKILL.md` with `name` and a trigger-focused `description`; keep supporting files in that skill's own directory. For a new, independent collection, create `plugins/<package-name>/` with a portable `plugin.json`, `.claude-plugin/plugin.json`, and `skills/` tree; add one entry to each marketplace and one skills source to `opencode.json`. Add meaningful evaluation cases and run the validator before installation. Go topic skills also participate in the fixed shared review contract under `tests/go-quality-review/shared/`, so adding one requires updating that contract and the umbrella routing guidance.
 
-Whenever a plugin's distributed contents change, bump its version in both `plugins/<package-name>/plugin.json` and `plugins/<package-name>/.claude-plugin/plugin.json` in the same commit or PR, before merging. Keep the package name and version identical across both manifests so installed tools can detect the update. Changes confined to repository documentation or evaluations outside the plugin do not require a plugin version bump.
+### Versioning
+
+Every change to a file under `plugins/<package-name>/` must raise that package's version in the same commit or PR. Use semantic versioning (`MAJOR.MINOR.PATCH`) and set the identical version in both manifests:
+
+| Harness | Reads the version from | Without a bump |
+| --- | --- | --- |
+| Claude Code | `plugins/<package-name>/.claude-plugin/plugin.json` | Its cache is keyed by version, so `claude plugin update` reports the plugin as current and keeps the old files. |
+| Codex | `plugins/<package-name>/plugin.json` (portable manifest) | Installed copies are cached per version, so users may not receive the change. |
+| OpenCode v2 and OpenChamber | No version; skills are read from the configured paths | Nothing to update. |
+
+Keep `version` out of both marketplace entries. Claude Code silently prefers the manifest when both are set, so a second copy only drifts. The validator requires matching semantic versions in both manifests and rejects marketplace versions. `--version-base` also fails when a package's files changed since that ref without a higher version; CI runs it against the base branch of every pull request. Changes outside `plugins/`, such as repository documentation or evaluations, do not change installed content and need no bump.
 
 ## References
 
