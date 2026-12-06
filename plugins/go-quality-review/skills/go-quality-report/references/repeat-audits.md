@@ -15,10 +15,11 @@ Prior dispositions: `fixed_in_source`, `shipped`, `still_open`, `superseded`, `u
 }
 ```
 
-Render with the skill's existing command, adding the two comparison inputs:
+Resolve the renderer relative to the installed skill and the inputs relative to the audit artifact directory. Invoke their absolute paths from any working directory:
 
 ```sh
-python3 scripts/render.py review.json --prior prior.json --reconciliation reconciliation.json --output report.md
+python3 /absolute/path/to/go-quality-report/scripts/render.py /output/review.json \
+  --prior /output/prior.json --reconciliation /output/reconciliation.json --output /output/report.md
 ```
 
 The renderer validates ID coverage before writing the comparison. The reviewer owns the evidence and ship decision. Retain the current structured record for the next audit; publish externally only when authorized.
