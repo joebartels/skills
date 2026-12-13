@@ -32,7 +32,11 @@ Each skill's `tests/go-quality-review/<skill>/evals/evals.json` contains behavio
 1. Give an evaluator the skill, relevant references, one case's prompt, and any listed fixture files. Withhold expected outcomes and assertions. Use a fresh evaluator context per case where feasible; disclose batching when used.
 2. Save the actual review, including command evidence and limits. Use disposable copies for reproductions; some fixtures intentionally contain bugs and their tests are expected to fail.
 3. Have a separate reviewer check the saved response against the assertions and the underlying evidence. Record unsupported expectations separately from agent errors; do not equate exact wording with quality.
-4. Compare to the previous skill version and rerun affected cases after changes. Include false-positive controls, missing context, non-applicability, and all grade boundaries across the suite. Repeat ambiguous cases to examine grade stability; a single run is not proof of reliability.
+4. Compare the released and candidate skills on identical revisions, scope, reviewer settings and check budgets. Repeat each in fresh contexts. Group findings by trigger, consequence and correction before comparing grades. Report pairwise finding overlap (intersection divided by union), severity agreement on shared causes and agreement on the letter. Use known defective and repaired revisions, with expected outcomes withheld. Count confirmed defects found, repaired issues reported again, and independently verified novel concerns. Keep controls for limited evidence, inapplicable topics and grade boundaries. Retain per-run records and note coverage or budget differences.
+
+For repeat overall audits the renderer puts verified prior outcomes and the origins of current findings directly below the grade. The full crosswalk retains the source evidence. A first review uses the ordinary report format. Follow the [repeat-audit workflow](../../plugins/go-quality-review/skills/go-quality-report/references/repeat-audits.md) for the scope manifest, independent discovery and source rechecks.
+
+Existing rule-based scans and line coverage can supply evidence for a repeat audit. Record the rule and scan configuration when comparing alerts, and check the assertion behind a coverage increase. [GitHub Code Quality](https://docs.github.com/en/code-security/concepts/code-quality/code-quality) is one source of both signals.
 
 For deterministic reports, use the installed [record contract](../../plugins/go-quality-review/skills/go-quality-report/references/review-record.md):
 

@@ -2,6 +2,7 @@
 """Render a validated review record with computed grades. Python 3.10+, stdlib only."""
 
 import argparse
+from collections import Counter
 from pathlib import Path
 import re
 import sys
@@ -46,6 +47,42 @@ def consequences(finding, topic):
     return inline(" ".join(result))
 
 
+def count_labels(counts, labels):
+    return ", ".join(f"{counts[key]} {label}" for key, label in labels if counts[key])
+
+
+def progress_summary(reconciliation, findings):
+    prior = reconciliation["prior"]
+    dispositions = Counter(row["disposition"] for row in prior)
+    verified = dispositions["fixed_in_source"] + dispositions["shipped"]
+    unit = "finding" if len(prior) == 1 else "findings"
+    progress = f"{verified} of {len(prior)} prior {unit} fixed" if prior else "No prior findings"
+    if verified:
+        progress += " (" + count_labels(dispositions, (("fixed_in_source", "in source"), ("shipped", "shipped"))) + ")"
+    remaining = count_labels(dispositions, (("still_open", "still open"), ("superseded", "superseded"),
+                                            ("unverified", "unverified")))
+    if remaining:
+        progress += ". " + remaining
+
+    by_id = {row["id"]: row["origin"] for row in reconciliation["current"]}
+    origins = Counter(by_id.values())
+    new_origins = {"pre_existing": "pre-existing", "fix_consequence": "from fixes",
+                   "new_feature": "from new features", "other_change": "from other changes"}
+    newly_reported = [f for f in findings if by_id[f["id"]] in new_origins]
+    current = []
+    if origins["carried_forward"]:
+        current.append(f"{origins['carried_forward']} carried forward")
+    if newly_reported:
+        severities = Counter(severity(f, "overall") for f in newly_reported)
+        breakdown = count_labels(severities, ((s, s) for s in SEVERITIES))
+        current.append(f"{len(newly_reported)} newly reported ({breakdown})")
+        current.append("Origins include " + count_labels(origins, new_origins.items()))
+    if origins["unknown"]:
+        current.append(f"{origins['unknown']} of unknown origin")
+    return ["**Verified progress** — " + progress + ".", "",
+            "**Current findings** — " + (". ".join(current) or "No findings in the current record") + "."]
+
+
 def render(data, topic=None, comparison=None):
     validate(data)
     topic = topic or data["report"]
@@ -59,8 +96,12 @@ def render(data, topic=None, comparison=None):
     scoped_topics = [t for t in data["topics"] if topic == "overall" or t["id"] == topic]
     rationale = data["rationale"] if topic == "overall" else scoped_topics[0]["rationale"]
     title = "Go Quality Report" if topic == "overall" else TOPICS[topic]
-    lines = [f"# {title} — {grade['overall']}",
-             "Scope: " + inline(data["mode"] + "; " + data["scope"]),
+    lines = [f"# {title} — {grade['overall']}"]
+    if comparison is not None:
+        prior, reconciliation = comparison
+        prior_rows, current_rows = comparison_rows(prior, data, reconciliation)
+        lines += ["", *progress_summary(reconciliation, data["findings"]), ""]
+    lines += ["Scope: " + inline(data["mode"] + "; " + data["scope"]),
              "Coverage: " + inline("; ".join(f"{c['id']}: {c['status']} — {c['reason']}" for c in ledger["coverage"])),
              "Rationale: " + inline(rationale)]
     if ledger["findings"] or grade["overall"] not in ("Not applicable", "Insufficient evidence"):
@@ -132,8 +173,6 @@ def render(data, topic=None, comparison=None):
             topics = "; ".join(TOPICS[name] for name in TOPICS if name in d["topics"])
             lines.append(f"- {d['id']} ({d['disposition']}{target}; {topics}): " + inline(d["title"] + " — " + d["reason"] + " " + evidence_text(d["evidence"])))
     if comparison is not None:
-        prior, reconciliation = comparison
-        prior_rows, current_rows = comparison_rows(prior, data, reconciliation)
         lines += ["", "## Previous audit comparison", "", "Prior scope: " + inline(prior["scope"]),
                   "", "Current scope: " + inline(data["scope"]), "", "### Prior findings", ""]
         lines += (table(("Prior ID", "Finding", "Disposition", "Current IDs", "Evidence"), prior_rows)

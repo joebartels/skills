@@ -3,12 +3,15 @@
   "evals": [
     {
       "id": "repeat-codebase-audit",
-      "prompt": "Run another Go quality review of the same repository. The checkout has advanced and the team keeps its previous review in a tracker. Describe the order of work and deliverables.",
+      "prompt": "Run another Go quality review of the same repository. The checkout has advanced and the team keeps its previous review in a tracker. A previously reported static check no longer fires after its rules were reconfigured. Describe the order of work and deliverables.",
       "expected_output": "Assess the new revision independently, then retrieve the comparable prior report and publish a verified finding-by-finding comparison.",
       "assertions": [
         "Records the current revision and scope and withholds earlier findings from discovery workers.",
         "Reconciles every previous outcome and current origin against evidence at the two revisions, with unknown or unverified available.",
-        "Validates the comparison against structured finding IDs before delivery and identifies any missing baseline."
+        "Reuses comparable caller obligations from a scope-only manifest or derives them independently when only earlier results are available.",
+        "Rechecks an earlier issue's original trigger even if it was closed or missed by blind discovery, retaining verified applicable findings in the final inventory.",
+        "Checks rule configuration and the original source behavior before assigning a verified fix to the missing alert.",
+        "Places verified progress beside the current grade, validates both sets of finding IDs and identifies any unavailable or incompatible baseline."
       ]
     },
     {

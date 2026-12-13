@@ -256,7 +256,11 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(VALIDATOR.check_report(result.stdout, CONTRACT), [])
         head, comparison = result.stdout.split("## Previous audit comparison")
-        self.assertEqual(head.rstrip(), self.render(data).rstrip())
+        plain = self.render(data)
+        title, body = plain.split("\n", 1)
+        self.assertEqual(head.rstrip(), (title + "\n\n"
+            "**Verified progress** — 1 of 2 prior findings fixed (1 shipped). 1 still open.\n\n"
+            "**Current findings** — 1 carried forward.\n\n" + body).rstrip())
         self.assertIn("| F1 | Missing cookie expiration | shipped | — |", comparison)
         self.assertIn("| OLD-7 | Repeated mapping | still open | F1 |", comparison)
         self.assertIn(r"| F1 | Repeated cookie installation | carried forward | OLD-7 | handler.go:42 maps A \| B.", comparison)
@@ -273,10 +277,14 @@ class RenderTests(unittest.TestCase):
                 result = self.compare(data, prior, rec)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("No current findings.", result.stdout)
+                headline = result.stdout.split("Scope:")[0]
+                self.assertIn("**Current findings** — No findings in the current record.", headline)
+                self.assertIn("1 of 1 prior finding fixed (1 in source)" if disposition == "fixed_in_source"
+                              else "0 of 1 prior finding fixed. 1 " + disposition.replace("_", " "), headline)
                 self.assertEqual(VALIDATOR.check_report(result.stdout, CONTRACT), [])
         prior["findings"] = []
         rec = {"prior": [], "current": []}
-        self.assertIn("No prior findings.", self.compare(data, prior, rec).stdout)
+        self.assertIn("**Verified progress** — No prior findings.", self.compare(data, prior, rec).stdout)
         data = overall()
         for origin in ("new_feature", "other_change", "pre_existing", "unknown", "fix_consequence"):
             with self.subTest(origin=origin):
@@ -284,6 +292,12 @@ class RenderTests(unittest.TestCase):
                 result = self.compare(data, prior, rec)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"| {origin.replace('_', ' ')} | — |", result.stdout)
+                headline = result.stdout.split("Scope:")[0]
+                if origin == "unknown":
+                    self.assertIn("1 of unknown origin", headline)
+                    self.assertNotIn("newly reported", headline)
+                else:
+                    self.assertIn("1 newly reported (1 minor)", headline)
 
     def test_fix_can_have_multiple_consequences(self):
         data = overall()
@@ -296,6 +310,30 @@ class RenderTests(unittest.TestCase):
         result = self.compare(data, prior, rec)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("| fixed in source | F1, F2 |", result.stdout)
+        headline = result.stdout.split("Scope:")[0]
+        self.assertIn("1 of 1 prior finding fixed (1 in source)", headline)
+        self.assertIn("2 newly reported (2 minor). Origins include 2 from fixes.", headline)
+
+    def test_progress_counts_each_side_once_and_keeps_unknowns_separate(self):
+        data = overall()
+        data["findings"] += [finding("F2", "moderate"), finding("F3")]
+        prior = {"scope": "earlier deployment", "findings": [
+            {"id": name, "title": "Earlier " + name} for name in ("P1", "P2", "P3", "P4", "P5")]}
+        rec = {"prior": [
+            {"id": name, "disposition": disposition, "current_ids": links, "evidence": "Prior trigger checked."}
+            for name, disposition, links in (("P1", "still_open", ["F1"]), ("P2", "still_open", ["F1"]),
+                                             ("P3", "superseded", []), ("P4", "unverified", []),
+                                             ("P5", "fixed_in_source", []))],
+            "current": [
+                {"id": "F1", "origin": "carried_forward", "prior_ids": ["P1", "P2"], "evidence": "Same correction."},
+                {"id": "F2", "origin": "pre_existing", "prior_ids": [], "evidence": "Present at earlier revision."},
+                {"id": "F3", "origin": "unknown", "prior_ids": [], "evidence": "No matching historical trace."}]}
+        result = self.compare(data, prior, rec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        headline = result.stdout.split("Scope:")[0]
+        self.assertIn("1 of 5 prior findings fixed (1 in source). 2 still open, 1 superseded, 1 unverified.", headline)
+        self.assertIn("1 carried forward. 1 newly reported (1 moderate). Origins include 1 pre-existing. "
+                      "1 of unknown origin.", headline)
 
     def test_linked_classifications_must_describe_the_same_relationship(self):
         for disposition, origin, valid in (

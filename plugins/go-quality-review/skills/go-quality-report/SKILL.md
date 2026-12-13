@@ -19,7 +19,9 @@ Inspect metadata and file inventory first: relevant instructions, changed paths/
 
 ## 2. Map coverage and bounded work
 
-Read [orchestration](references/orchestration.md) to discover topic skills, route risks, size work and dispatch workers. Create a small manifest of the target, exclusions, chunks, important boundary contracts, topic applicability and owners. Every requested area must be accounted for. Assign cross-boundary and repository-wide obligations explicitly; local approvals alone do not verify integration.
+Read [orchestration](references/orchestration.md) to discover topic skills, route risks, size work and dispatch workers. In the coverage manifest, save the revision, included modules and artifacts, exclusions, package and caller guarantees, topic assignments, plugin/rubric version, available checks, and model/effort when known. Keep finding titles, outcomes and grades out of this manifest so a later blind pass can reuse it. Assign cross-boundary and repository-wide obligations explicitly.
+
+For a repeat audit, look for the previous scope-only manifest before dispatch. Reuse comparable obligations and record changes in scope or available evidence. If the earlier manifest contains results, derive the coverage from the current source independently. Follow [repeat audits](references/repeat-audits.md) for the later source rechecks.
 
 Start with coherent domains or behavior boundaries; combine a small change into one packet and split large ones further. Select topic combinations per packet, not one agent per skill by default. Every topic is considered, but invoke only those with a relevant review question. Record why topics are not applicable; unavailable evidence or missing skills are coverage gaps, not irrelevance. Related files can be read to trace effects. Changeset grades include only introduced, worsened or newly exposed defects; code-area grades include existing in-scope defects.
 
