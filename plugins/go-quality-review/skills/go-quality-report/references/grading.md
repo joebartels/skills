@@ -10,6 +10,8 @@
 
 ## Scope and grade
 
+When two supported readings of a consequence would change the letter, get a focused second reading of the trigger, consumer action and reach. With one reviewer, independently retrace the disputed step against the contract and the closest working case. Record the evidence that resolves the difference or keep the material uncertainty in coverage.
+
 For a full requested scope, all material obligations must be complete or justified Not applicable. Partial, pending, unavailable or outcome-changing uncertainty means overall **Insufficient evidence**. Still report confirmed defects; an optional **Assessed-scope defect grade** describes their deduplicated counts only and must not be presented as the full result. No confirmed defects plus incomplete coverage does not warrant a partial A. If no topic is applicable, use **Not applicable**.
 
 With complete coverage, apply the first matching row below to unique confirmed causes using each topic's severity definitions. An important supported-contract failure is normally major even if its fix is small. Maintenance findings require a specific reading/change task and a correction preserving required responsibilities. Establish the apparently redundant work's purpose or the decision requiring synchronized edits; similar calls or values alone are insufficient. Local friction or a small repeated edit is minor; moderate requires a concrete failure mechanism or substantial coordination/reimplementation cost beyond site counts. Unknown implementation roles and hypothetical capabilities remain ungraded.

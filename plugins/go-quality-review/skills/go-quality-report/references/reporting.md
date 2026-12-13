@@ -20,7 +20,7 @@ The standard report contains, in order:
 6. Overall only: **Report cards**, with all nine topics, calculated grade/state, coverage and source-card references; then the seven-row **Maintainability profile**, with separate cleanliness, structure and extensibility conclusions.
 7. **Ungraded decisions**, when present: rejected candidates, unresolved evidence and merges into canonical findings.
 
-For repeat overall audits append the verified comparison after these sections and retain the independent record, baseline and reconciliation alongside the report.
+For comparable repeat overall audits, render verified progress immediately below the grade. Count prior dispositions by prior ID, then current origins and newly reported severities by current ID. Keep unknown origins separate. Append the full comparison after the standard sections and retain the independent record, baseline and reconciliation alongside the report.
 
 Empty findings retain the table header and `None found.` in summary and details. Unsupported strengths say `None verified.`. Not applicable and Insufficient evidence retain the structure without implying a clean assessment. Topic reports grade only their topic; distinct supported topic severities remain visible in overall finding details. Profile ratings never alter defect arithmetic.
 
