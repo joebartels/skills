@@ -34,6 +34,14 @@ Each skill's `tests/go-quality-review/<skill>/evals/evals.json` contains behavio
 3. Have a separate reviewer check the saved response against the assertions and the underlying evidence. Record unsupported expectations separately from agent errors; do not equate exact wording with quality.
 4. Compare the released and candidate skills on identical revisions, scope, reviewer settings and check budgets. Repeat each in fresh contexts. Group findings by trigger, consequence and correction before comparing grades. Report pairwise finding overlap (intersection divided by union, or 100% for two empty sets), severity agreement on shared causes and agreement on the letter. If no shared cause has comparable severity, report severity agreement as unavailable. Use known defective and repaired revisions, with expected outcomes withheld. Count confirmed defects found, repaired issues reported again, and independently verified novel concerns. Keep controls for limited evidence, inapplicable topics and grade boundaries. Retain per-run records and note coverage or budget differences.
 
+Track **verified discovery yield** alongside agreement. Have a reviewer check each distinct cause against the source and an ordinary working control, withholding its frequency and trial arm. Record the evidence for `supported`, `contradicted` or `unresolved` before counting. For one packet and strategy, pass the cause IDs from each completed run to `python3 tests/go-quality-review/score_discovery.py packet.json`:
+
+```json
+{"runs":[["A","B"],["A","C"]],"decisions":{"A":"supported","B":"supported","C":"unresolved"}}
+```
+
+The output counts verdicts by how many runs reported a cause. It also gives the average number of distinct supported causes collected at each pass count, across all orderings. In this example one pass finds 1.5 supported causes on average and a second adds 0.5. Include completed clean runs as empty lists and report incomplete runs separately. Record comparable review effort alongside the yield. Use independently known defects and repaired controls to measure misses and false alarms beyond this observed pool.
+
 For repeat overall audits the renderer puts verified prior outcomes and the origins of current findings directly below the grade. The full crosswalk retains the source evidence. A first review uses the ordinary report format. Follow the [repeat-audit workflow](../../plugins/go-quality-review/skills/go-quality-report/references/repeat-audits.md) for the scope manifest, independent discovery and source rechecks.
 
 Existing rule-based scans and line coverage can supply evidence for a repeat audit. Record the rule and scan configuration when comparing alerts, and check the assertion behind a coverage increase. [GitHub Code Quality](https://docs.github.com/en/code-security/concepts/code-quality/code-quality) is one source of both signals.
