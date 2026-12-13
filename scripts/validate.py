@@ -17,7 +17,7 @@ import yaml
 
 def semver(value):
     """Return a comparable MAJOR.MINOR.PATCH tuple, or None for anything else."""
-    match = isinstance(value, str) and re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value)
+    match = isinstance(value, str) and re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", value)
     return tuple(int(part) for part in match.groups()) if match else None
 
 
@@ -151,32 +151,46 @@ def validate_harnesses(root):
     return errors
 
 
-def validate_version_bumps(root, base):
-    """Require a higher manifest version for every package whose files differ from base."""
+def validate_version_bumps(root, base, staged=False):
+    """Require a version above base's for every package whose files changed since the merge-base with base.
+
+    By default the working tree is checked, untracked files included. With staged, changed paths and versions
+    come from the index, the snapshot that `git commit` records.
+    """
     root = root.resolve()
 
     def git(*args):
         return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
 
+    def version(revision, name):
+        try:
+            return json.loads(git("show", f"{revision}:plugins/{name}/plugin.json")).get("version")
+        except subprocess.CalledProcessError:
+            return None
+
     try:
         merge_base = git("merge-base", base, "HEAD").strip()
-        changed = set(git("diff", "--name-only", merge_base, "--", "plugins").splitlines())
-        changed |= set(git("ls-files", "--others", "--exclude-standard", "--", "plugins").splitlines())
+        # Without --no-renames, a file moved between packages reports only its destination.
+        changed = set(git("diff", "--name-only", "--no-renames", *(["--cached"] if staged else []),
+                          merge_base, "--", "plugins").splitlines())
+        if not staged:
+            changed |= set(git("ls-files", "--others", "--exclude-standard", "--", "plugins").splitlines())
     except subprocess.CalledProcessError as exc:
         return [f"version check against {base} could not run: {exc.stderr.strip()}"]
     errors = []
     for name in sorted({path.split("/")[1] for path in changed if path.count("/") >= 2}):
-        manifest = root / "plugins" / name / "plugin.json"
-        if not manifest.exists():
+        if staged:
+            current = version("", name)
+        else:
+            manifest = root / "plugins" / name / "plugin.json"
+            current = json.loads(manifest.read_text()).get("version") if manifest.exists() else None
+        # Compare with base itself, not the merge-base, so a version base has already shipped is not reused.
+        previous = version(base, name)
+        if current is None or semver(previous) is None:
             continue
-        try:
-            previous = json.loads(git("show", f"{merge_base}:plugins/{name}/plugin.json")).get("version")
-        except subprocess.CalledProcessError:
-            continue
-        current = json.loads(manifest.read_text()).get("version")
-        if semver(previous) is not None and (semver(current) or ()) <= semver(previous):
-            errors.append(f"{name}: package files changed since {base} but version {previous} -> {current} "
-                          "was not raised; bump plugin.json and .claude-plugin/plugin.json")
+        if (semver(current) or ()) <= semver(previous):
+            errors.append(f"{name}: package files changed but version {current} is not above {previous} on {base}; "
+                          "bump plugin.json and .claude-plugin/plugin.json")
     return errors
 
 
@@ -552,12 +566,15 @@ def main():
     parser.add_argument("--reports", type=Path, help="Check current topic evaluation reports at <skill>/<case-id>.md")
     parser.add_argument("--report-file", type=Path, action="append", default=[], help="Check one topic or full report; repeat for multiple files")
     parser.add_argument("--version-base", metavar="REF", help="Fail when a package changed since REF without a higher version")
+    parser.add_argument("--staged", action="store_true", help="With --version-base, check the index instead of the working tree")
     args = parser.parse_args()
+    if args.staged and not args.version_base:
+        parser.error("--staged requires --version-base")
     try:
         errors, skill_count, case_count = validate(args.root)
         errors.extend(validate_harnesses(args.root))
         if args.version_base:
-            errors.extend(validate_version_bumps(args.root, args.version_base))
+            errors.extend(validate_version_bumps(args.root, args.version_base, args.staged))
         build_errors, build_case_count = validate_build_evals(args.root)
         errors.extend(build_errors)
         report_count = None

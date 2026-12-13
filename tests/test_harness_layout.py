@@ -97,7 +97,7 @@ class HarnessLayoutTests(unittest.TestCase):
         self.assertTrue(any("version" in error for error in self.errors()))
 
     def test_manifest_version_must_be_semantic(self):
-        for version in ("", "1.0", "v1.0.0", "01.0.0", 1):
+        for version in ("", "1.0", "v1.0.0", "01.0.0", "1.2.3\u0664", 1):
             with self.subTest(version=version):
                 package(self.root, "go-quality-review", version=version)
                 self.assertTrue(any("MAJOR.MINOR.PATCH" in error for error in self.errors()))
@@ -182,8 +182,8 @@ class VersionBumpTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", message)
 
-    def errors(self):
-        return load_validator().validate_version_bumps(self.root, "main")
+    def errors(self, staged=False):
+        return load_validator().validate_version_bumps(self.root, "main", staged)
 
     def edit_skill(self):
         skill = self.root / "plugins/go-quality-review/skills/one/SKILL.md"
@@ -215,6 +215,37 @@ class VersionBumpTests(unittest.TestCase):
                 package(self.root, "go-quality-review", version=version)
                 self.edit_skill()
                 self.assertEqual(ok, not self.errors())
+
+    def test_move_between_packages_needs_both_bumps(self):
+        source = self.root / "plugins/go-quality-review/skills/one/SKILL.md"
+        source.rename(self.root / "plugins/go-quality-build/skills/two/moved.md")
+        package(self.root, "go-quality-build", skill="two", version="0.1.1")
+        self.commit("move skill")
+        errors = self.errors()
+        self.assertEqual(1, len(errors))
+        self.assertIn("go-quality-review", errors[0])
+
+    def test_version_already_on_advanced_base_is_rejected(self):
+        self.edit_skill()
+        package(self.root, "go-quality-review", version="0.1.1")
+        self.commit("branch bump")
+        self.git("checkout", "-q", "main")
+        package(self.root, "go-quality-review", version="0.1.1")
+        self.commit("other release")
+        self.git("checkout", "-q", "change")
+        errors = self.errors()
+        self.assertEqual(1, len(errors))
+        self.assertIn("not above 0.1.1", errors[0])
+
+    def test_staged_mode_checks_the_index(self):
+        self.edit_skill()
+        self.git("add", "-A")
+        package(self.root, "go-quality-review", version="0.1.1")
+        self.edit_skill()
+        self.assertEqual([], self.errors())
+        self.assertTrue(self.errors(staged=True))
+        self.git("add", "-A")
+        self.assertEqual([], self.errors(staged=True))
 
     def test_new_package_needs_no_baseline(self):
         package(self.root, "another-package", skill="three")

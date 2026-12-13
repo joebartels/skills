@@ -12,7 +12,7 @@ Possible future reuse is not sufficient justification. Retain an experimental ar
 
 ## Versioning
 
-Every change to a file under `plugins/<package>/` must raise that package's semantic version in the same commit or PR. Set the identical version in `plugins/<package>/plugin.json` and `plugins/<package>/.claude-plugin/plugin.json`, and never add `version` to a marketplace entry. Claude Code and Codex cache installs by version, so an unchanged version hides the change from installed users. Before committing, run `python3 scripts/validate.py --version-base origin/main`. See [Versioning](README.md#versioning).
+Every change to a file under `plugins/<package>/` must raise that package's semantic version in the same commit or PR. Set the identical version in `plugins/<package>/plugin.json` and `plugins/<package>/.claude-plugin/plugin.json`, and never add `version` to a marketplace entry. Claude Code and Codex cache installs by version, so an unchanged version hides the change from installed users. Before committing, stage the change and run `python3 scripts/validate.py --version-base origin/main --staged`. See [Versioning](README.md#versioning).
 
 ## Documentation
 
