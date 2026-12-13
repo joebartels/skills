@@ -63,6 +63,12 @@ def progress_summary(reconciliation, findings):
                                             ("unverified", "unverified")))
     if remaining:
         progress += ". " + remaining
+    carried_prior = {prior_id for row in reconciliation["current"] if row["origin"] == "carried_forward"
+                     for prior_id in row["prior_ids"]}
+    excluded = sum(row["disposition"] == "still_open" and row["id"] not in carried_prior for row in prior)
+    if excluded:
+        noun = "finding" if excluded == 1 else "findings"
+        progress += f". The current grade excludes {excluded} still-open prior {noun}"
 
     by_id = {row["id"]: row["origin"] for row in reconciliation["current"]}
     origins = Counter(by_id.values())

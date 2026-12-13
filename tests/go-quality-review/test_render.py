@@ -279,6 +279,8 @@ class RenderTests(unittest.TestCase):
                 self.assertIn("No current findings.", result.stdout)
                 headline = result.stdout.split("Scope:")[0]
                 self.assertIn("**Current findings** — No findings in the current record.", headline)
+                self.assertEqual("The current grade excludes 1 still-open prior finding." in headline,
+                                 disposition == "still_open")
                 self.assertIn("1 of 1 prior finding fixed (1 in source)" if disposition == "fixed_in_source"
                               else "0 of 1 prior finding fixed. 1 " + disposition.replace("_", " "), headline)
                 self.assertEqual(VALIDATOR.check_report(result.stdout, CONTRACT), [])
@@ -357,6 +359,9 @@ class RenderTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0 if valid else 2, result.stderr)
                 if not valid:
                     self.assertIn(origin, result.stderr)
+                elif disposition == "still_open":
+                    self.assertEqual("The current grade excludes 1 still-open prior finding." in result.stdout,
+                                     origin == "fix_consequence")
 
     def test_comparison_requires_comparable_record_scopes(self):
         full = overall()
