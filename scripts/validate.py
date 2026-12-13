@@ -7,10 +7,12 @@ Run behavioral cases separately with their expected answers withheld.
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 import json
 import re
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 
@@ -560,6 +562,17 @@ def check_reports(root, reports):
     return errors, count
 
 
+@contextmanager
+def validation_root(root, staged):
+    if not staged:
+        yield root
+        return
+    # Run the same file checks CI will see, including cross-manifest comparisons.
+    with TemporaryDirectory() as directory:
+        subprocess.run(["git", "-C", str(root), "checkout-index", "--all", f"--prefix={directory}/"], check=True)
+        yield Path(directory)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -571,22 +584,23 @@ def main():
     if args.staged and not args.version_base:
         parser.error("--staged requires --version-base")
     try:
-        errors, skill_count, case_count = validate(args.root)
-        errors.extend(validate_harnesses(args.root))
-        if args.version_base:
-            errors.extend(validate_version_bumps(args.root, args.version_base, args.staged))
-        build_errors, build_case_count = validate_build_evals(args.root)
-        errors.extend(build_errors)
-        report_count = None
-        if args.reports:
-            report_errors, report_count = check_reports(args.root, args.reports)
-            errors.extend(report_errors)
-        if args.report_file:
-            contract = json.loads((args.root / "tests/go-quality-review/shared/review-contract.json").read_text())
-            report_count = (report_count or 0) + len(args.report_file)
-            for path in args.report_file:
-                errors.extend(f"{path}: {error}" for error in check_report(path.read_text(), contract))
-    except (OSError, ValueError, TypeError) as exc:
+        with validation_root(args.root, args.staged) as root:
+            errors, skill_count, case_count = validate(root)
+            errors.extend(validate_harnesses(root))
+            if args.version_base:
+                errors.extend(validate_version_bumps(args.root, args.version_base, args.staged))
+            build_errors, build_case_count = validate_build_evals(root)
+            errors.extend(build_errors)
+            report_count = None
+            if args.reports:
+                report_errors, report_count = check_reports(root, args.reports)
+                errors.extend(report_errors)
+            if args.report_file:
+                contract = json.loads((root / "tests/go-quality-review/shared/review-contract.json").read_text())
+                report_count = (report_count or 0) + len(args.report_file)
+                for path in args.report_file:
+                    errors.extend(f"{path}: {error}" for error in check_report(path.read_text(), contract))
+    except (OSError, ValueError, TypeError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Validation could not complete: {exc}\n")
     for error in errors:
         print(f"FAIL: {error}")

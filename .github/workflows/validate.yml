@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   validate:
+    name: Validate (${{ github.event_name }})
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -20,10 +21,13 @@ jobs:
       - run: python3 -m pip install -r requirements-dev.txt
       - run: python3 scripts/validate.py
       - name: Require version bumps for changed packages
-        if: github.event_name == 'pull_request'
+        if: >-
+          github.event_name == 'pull_request' ||
+          (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+           !github.event.created && !github.event.deleted)
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 scripts/validate.py --version-base "origin/$BASE_REF"
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 scripts/validate.py --version-base "$BASE_SHA"
       - run: python3 -m unittest discover -s tests -p 'test*.py'
       - run: python3 -m unittest discover -s tests/go-quality-build -p 'test*.py'
       - run: python3 -m unittest discover -s tests/go-quality-review -p 'test*.py'

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -250,6 +251,33 @@ class VersionBumpTests(unittest.TestCase):
     def test_new_package_needs_no_baseline(self):
         package(self.root, "another-package", skill="three")
         self.assertEqual([], self.errors())
+
+    def test_staged_cli_validates_both_manifests_from_the_index(self):
+        # Use the real skill inventory so the public validator can run end to end.
+        self.root = self.root / "cli"
+        for directory in ("plugins", "tests", ".agents", ".claude-plugin"):
+            shutil.copytree(REPOSITORY / directory, self.root / directory, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(REPOSITORY / "opencode.json", self.root / "opencode.json")
+        self.git("init", "-q", "-b", "main")
+        self.commit("baseline")
+        package_dir = self.root / "plugins/go-quality-review"
+        portable = package_dir / "plugin.json"
+        claude = package_dir / ".claude-plugin/plugin.json"
+        for path in (portable, claude):
+            manifest = json.loads(path.read_text())
+            major, minor, patch = manifest["version"].split(".")
+            manifest["version"] = f"{major}.{minor}.{int(patch) + 1}"
+            write_json(path, manifest)
+        self.git("add", str(portable))
+        command = [sys.executable, str(SCRIPT), "--root", str(self.root), "--version-base", "HEAD", "--staged"]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("manifest version mismatch", result.stdout)
+
+        self.git("add", str(claude))
+        self.git("restore", "--source=HEAD", "--worktree", str(claude))
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unknown_base_is_reported(self):
         errors = load_validator().validate_version_bumps(self.root, "no-such-ref")
