@@ -32,3 +32,5 @@ jobs:
       - run: python3 -m unittest discover -s tests/go-quality-build -p 'test*.py'
       - run: python3 -m unittest discover -s tests/go-quality-review -p 'test*.py'
       - run: python3 tests/go-quality-review/go-quality-report/evals/test_grade.py
+      - run: python3 -m unittest discover -s tests
+        working-directory: review-orchestrator
