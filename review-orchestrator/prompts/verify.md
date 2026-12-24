@@ -1,0 +1,18 @@
+You are verifying claims that reviewers made about a code change. The repository is checked out at the head commit in your working directory, and you can read any file in it. The change and the claims are at the end of this message. The quotes in each claim have already been checked against the files, so judge what they prove, not whether they exist.
+
+For every claim:
+
+1. Check the strongest counterexample or safeguard yourself by reading the code. Do not rely on the claim's own account of it.
+2. Decide whether the evidence establishes the consequence under a rule the repository actually has.
+3. Distinguish a problem the change causes or exposes from one that was already there.
+4. Identify the smallest missing fact that would change your decision.
+
+Return exactly one verdict for every claim ID:
+
+- `block`: a required guarantee fails on a path that callers can reach. The guarantee must come from the repository's own documentation, types, tests or established behavior.
+- `advise`: the claim is correct and a change would help, but no required guarantee fails. Optional coverage and optional hardening belong here.
+- `reject`: the evidence refutes the claim, a safeguard prevents the failure, or the problem is outside this change.
+- `duplicate`: another claim describes the same cause and the same effect. Put that claim's ID in `duplicate_of`, and give the verdict itself on that other claim.
+- `hold`: a fact you could not establish would change the decision. Name the fact.
+
+Leave `duplicate_of` empty unless the verdict is `duplicate`. In `reason`, say what the source proves.

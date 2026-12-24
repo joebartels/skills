@@ -1,0 +1,172 @@
+// A whole review of a small git repository, with a scripted function in place of the models.
+
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test, type TestContext } from "node:test";
+
+import { main } from "../src/cli.ts";
+import { review } from "../src/graph.ts";
+import { type Agent, OpencodeError, type Request } from "../src/opencode.ts";
+import { stored } from "../src/store.ts";
+import { freeze, git, release } from "../src/target.ts";
+
+const CONFIG = { investigators: ["fake/finder#high"], verifier: "fake/judge", report: ["block" as const, "advise" as const] };
+
+const REAL = {
+  title: "Totals ignore quantity",
+  evidence: [{ file: "total.js", line: 1, quote: "sum += item.price;" }],
+  trigger: "an item with quantity 2",
+  consequence: "the customer is undercharged",
+  contrary_evidence: "none",
+  uncertainty: "none",
+};
+const INVENTED = { ...REAL, title: "Totals are rounded", evidence: [{ file: "total.js", line: 1, quote: "Math.round(sum)" }] };
+
+let repository: string;
+let previousDirectory: string;
+
+beforeEach(async () => {
+  repository = await mkdtemp(join(tmpdir(), "review-orchestrator-test-"));
+  const commit = async (content: string) => {
+    await writeFile(join(repository, "total.js"), content);
+    await git(repository, "add", ".");
+    await git(repository, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "change");
+  };
+  await git(repository, "init", "-q", "-b", "main");
+  await commit("export const total = (items) => {\n  let sum = 0;\n  for (const item of items) sum += item.price * item.quantity;\n  return sum;\n};\n");
+  await commit("export const total = (items) => {\n  let sum = 0;\n  for (const item of items) sum += item.price;\n  return sum;\n};\n");
+  previousDirectory = process.cwd();
+  process.chdir(repository);
+});
+
+afterEach(async () => {
+  process.chdir(previousDirectory);
+  await rm(repository, { recursive: true, force: true });
+});
+
+/** Answers investigators with claims and the verifier with verdicts, and records what it was asked. */
+function scripted(claims: object[], verdicts: object[]) {
+  const requests: Request[] = [];
+  const agent: Agent = async (request) => {
+    requests.push(request);
+    const output = "claims" in (request.schema.properties as object) ? { claims } : { verdicts };
+    return { output, usage: {}, raw: "" };
+  };
+  return { agent, requests };
+}
+
+const block = [{ claim: "C1", verdict: "block", duplicate_of: "", reason: "The loop dropped the quantity." }];
+
+test("freeze pins the change and checks out its head apart from the working copy", async () => {
+  await writeFile(join(repository, "total.js"), "uncommitted edit\n");
+
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+
+  assert.equal(target.head, (await git(repository, "rev-parse", "HEAD")).trim());
+  assert.equal(target.base, (await git(repository, "rev-parse", "HEAD~1")).trim());
+  assert.deepEqual(target.files, ["total.js"]);
+  assert.match(target.diff, /\+  for \(const item of items\) sum \+= item\.price;/);
+  assert.match(await readFile(join(target.worktree, "total.js"), "utf8"), /sum \+= item\.price;/);
+
+  await release(repository, target);
+  assert.equal(existsSync(target.worktree), false);
+});
+
+test("a review sends the verifier only the claims whose evidence exists", async () => {
+  const { agent, requests } = scripted([REAL, INVENTED], block);
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+
+  const result = await review(target, CONFIG, agent);
+  await release(repository, target);
+
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.claims.map((claim) => [claim.id, claim.verdict, claim.evidence[0]!.line]), [["C1", "block", 3]]);
+  assert.deepEqual(result.dropped.map((claim) => claim.title), ["Totals are rounded"]);
+  assert.deepEqual(requests.map((request) => request.model), ["fake/finder#high", "fake/judge"]);
+  assert.equal(requests[0]!.cwd, target.worktree);
+  assert.match(requests[0]!.prompt, /Head commit: [0-9a-f]{40}[^]*\+  for \(const item of items\) sum \+= item\.price;/);
+  assert.match(requests[1]!.prompt, /"id": "C1"/);
+  assert.doesNotMatch(requests[1]!.prompt, /Totals are rounded/);
+});
+
+test("a review with no surviving claim does not call the verifier", async () => {
+  const { agent, requests } = scripted([INVENTED], []);
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+
+  const result = await review(target, CONFIG, agent);
+  await release(repository, target);
+
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.claims, []);
+  assert.equal(requests.length, 1);
+});
+
+test("a second run replays the saved steps without calling a model", async () => {
+  const steps = join(repository, ".git", "steps");
+  const noModel: Agent = async () => {
+    throw new Error("a model was called");
+  };
+  const run = async (agent: Agent) => {
+    const target = await freeze(repository, "HEAD~1", "HEAD");
+    try {
+      return await review(target, CONFIG, stored(agent, steps, target.head));
+    } finally {
+      await release(repository, target);
+    }
+  };
+
+  const first = await run(scripted([REAL], block).agent);
+  const second = await run(noModel);
+
+  assert.deepEqual(second, first);
+});
+
+async function runReview(context: TestContext, agent: Agent, config: object = CONFIG) {
+  const log = context.mock.method(console, "log", () => {});
+  const error = context.mock.method(console, "error", () => {});
+  await writeFile(join(repository, ".git", "config.json"), JSON.stringify(config));
+  const status = await main(["review", "--config", ".git/config.json", "--base", "HEAD~1"], agent);
+  const printed = (mock: typeof log) => mock.mock.calls.map((call) => call.arguments[0]).join("\n");
+  return { status, output: printed(log), errors: printed(error) };
+}
+
+test("the review command prints the report and saves it in the git directory", async (context) => {
+  const { status, output } = await runReview(context, scripted([REAL], block).agent);
+
+  assert.equal(status, 0);
+  assert.match(output, /Complete: 1 finding from 1 claims/);
+  assert.match(output, /## C1 · block · Totals ignore quantity/);
+  const out = join(repository, ".git", "review-orchestrator");
+  assert.equal(await readFile(join(out, "review.md"), "utf8"), output);
+  assert.equal(JSON.parse(await readFile(join(out, "review.json"), "utf8")).claims[0].verdict, "block");
+  assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
+});
+
+test("the review command fails when a claim is left without a verdict", async (context) => {
+  const { status, output } = await runReview(context, scripted([REAL], []).agent);
+
+  assert.equal(status, 1);
+  assert.match(output, /Incomplete: 0 findings/);
+});
+
+test("the review command reports a model failure and removes its checkout", async (context) => {
+  const failing: Agent = async () => {
+    throw new OpencodeError("provider.auth: Invalid API key");
+  };
+
+  const { status, errors } = await runReview(context, failing);
+
+  assert.equal(status, 1);
+  assert.equal(errors, "error: provider.auth: Invalid API key");
+  assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
+});
+
+test("the review command explains a config without a verifier", async (context) => {
+  const { status, errors } = await runReview(context, scripted([], []).agent, { investigators: ["fake/finder"] });
+
+  assert.equal(status, 1);
+  assert.match(errors, /"verifier" must be a model id/);
+});

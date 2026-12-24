@@ -1,7 +1,23 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
 import { Command } from "commander";
 
-import { type Agent, opencode } from "./opencode.ts";
+import { ConfigError, loadConfig } from "./config.ts";
+import { review } from "./graph.ts";
+import { type Agent, opencode, OpencodeError } from "./opencode.ts";
 import { answered, passed, probe, type Report } from "./probe.ts";
+import { render } from "./report.ts";
+import { stored } from "./store.ts";
+import { freeze, git, GitError, release } from "./target.ts";
+
+interface ReviewFlags {
+  config: string;
+  base: string;
+  head: string;
+  out?: string;
+  timeout: number;
+}
 
 /** Runs the command line and returns the process exit status. */
 export async function main(args: string[], agent: Agent = opencode): Promise<number> {
@@ -27,8 +43,39 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
         if (interrupt.signal.aborted) break;
       }
     });
+  program
+    .command("review")
+    .description("review the change between two commits of the repository in the current directory")
+    .requiredOption("--config <file>", "JSON file that names the model for each role")
+    .requiredOption("--base <ref>", "branch, tag or commit the change starts from")
+    .option("--head <ref>", "branch, tag or commit to review", "HEAD")
+    .option("--out <dir>", "where the report and saved steps go (default: review-orchestrator in the git directory)")
+    .option("--timeout <seconds>", "seconds to wait for each model", parseFloat, 1800)
+    .action(async (flags: ReviewFlags) => {
+      const config = await loadConfig(flags.config);
+      const repository = process.cwd();
+      const gitDirectory = (await git(repository, "rev-parse", "--path-format=absolute", "--git-common-dir")).trim();
+      const out = resolve(flags.out ?? join(gitDirectory, "review-orchestrator"));
+      const target = await freeze(repository, flags.base, flags.head);
+      try {
+        const bounded: Agent = (request) => agent({ ...request, timeoutSeconds: flags.timeout, signal: interrupt.signal });
+        const result = await review(target, config, stored(bounded, join(out, "steps"), target.head));
+        const markdown = render(result, config.report);
+        await mkdir(out, { recursive: true });
+        await writeFile(join(out, "review.json"), `${JSON.stringify(result, null, 2)}\n`);
+        await writeFile(join(out, "review.md"), markdown);
+        console.log(markdown);
+        if (!result.complete) status = 1;
+      } finally {
+        await release(repository, target);
+      }
+    });
   try {
     await program.parseAsync(args, { from: "user" });
+  } catch (error) {
+    if (!(error instanceof OpencodeError || error instanceof ConfigError || error instanceof GitError)) throw error;
+    console.error(`error: ${error.message}`);
+    status = 1;
   } finally {
     process.off("SIGINT", onInterrupt);
   }
