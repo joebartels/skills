@@ -40,8 +40,8 @@ export interface Report {
 
 export interface ProbeOptions {
   model?: string;
-  effort?: string;
   timeoutSeconds?: number;
+  signal?: AbortSignal;
 }
 
 /** The model returned the token through the schema. */

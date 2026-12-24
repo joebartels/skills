@@ -1,37 +1,37 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
 import { Command } from "commander";
 
 import { type Agent, opencode } from "./opencode.ts";
 import { answered, passed, probe, type Report } from "./probe.ts";
 
-interface ProbeFlags {
-  effort?: string;
-  timeout: number;
-}
-
 /** Runs the command line and returns the process exit status. */
 export async function main(args: string[], agent: Agent = opencode): Promise<number> {
   let status = 0;
+  // Ctrl-C cancels the running call so that it can remove its session.
+  const interrupt = new AbortController();
+  const onInterrupt = () => interrupt.abort();
+  process.once("SIGINT", onInterrupt);
+
   const program = new Command("review-orchestrator").description(
     "Orchestrate code reviews across models through OpenCode.",
   );
   program
     .command("probe")
     .description("check that models answer through a schema and stay read-only")
-    .argument("[model...]", "OpenCode ids of the form provider/model (default: OpenCode's default model)")
-    .option("--effort <level>", "reasoning effort to request instead of the model's default")
+    .argument("[model...]", "OpenCode ids such as provider/model#variant (default: OpenCode's default model)")
     .option("--timeout <seconds>", "seconds to wait for each model", parseFloat, 300)
-    .action(async (models: string[], flags: ProbeFlags) => {
-      console.log(`opencode ${await version()}`);
+    .action(async (models: string[], flags: { timeout: number }) => {
       for (const model of models.length > 0 ? models : [undefined]) {
-        const report = await probe(agent, { model, effort: flags.effort, timeoutSeconds: flags.timeout });
+        const report = await probe(agent, { model, timeoutSeconds: flags.timeout, signal: interrupt.signal });
         console.log(format(model ?? "default model", report));
         if (!passed(report)) status = 1;
+        if (interrupt.signal.aborted) break;
       }
     });
-  await program.parseAsync(args, { from: "user" });
+  try {
+    await program.parseAsync(args, { from: "user" });
+  } finally {
+    process.off("SIGINT", onInterrupt);
+  }
   return status;
 }
 
@@ -51,13 +51,4 @@ function format(model: string, report: Report): string {
     lines.push("  read-only: yes");
   }
   return lines.join("\n");
-}
-
-async function version(): Promise<string> {
-  try {
-    const { stdout } = await promisify(execFile)("opencode", ["--version"], { timeout: 30_000 });
-    return stdout.trim().split("\n")[0] || "version unknown";
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "not installed" : "version unknown";
-  }
 }

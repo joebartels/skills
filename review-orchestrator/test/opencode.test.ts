@@ -1,12 +1,22 @@
-// The OpenCode call against a stand-in `opencode` executable that serves its HTTP API.
+// The OpenCode call against the real SDK, with a scripted model behind a local HTTP endpoint.
 
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
 
-import { opencode, OpencodeError, type Request } from "../src/opencode.ts";
+import type { Request } from "../src/opencode.ts";
+
+// OpenCode reads these when it is first imported, so they are set before it loads.
+const home = mkdtempSync(join(tmpdir(), "review-orchestrator-test-"));
+process.env.XDG_CONFIG_HOME = join(home, "config");
+process.env.XDG_DATA_HOME = join(home, "data");
+process.env.XDG_CACHE_HOME = join(home, "cache");
+process.env.XDG_STATE_HOME = join(home, "state");
+const { opencode, OpencodeError } = await import("../src/opencode.ts");
 
 const SCHEMA = {
   type: "object",
@@ -15,105 +25,154 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-const originalPath = process.env.PATH;
-let bin: string;
+interface ModelRequest {
+  model: string;
+  reasoning_effort?: string;
+  tools?: { function: { name: string } }[];
+  messages: { role: string; content: unknown; tool_calls?: unknown[] }[];
+}
+
+/** What each scripted model does with a request that offers tools. */
+const MODELS: Record<string, (request: ModelRequest, reply: Reply) => void> = {
+  good: (_, reply) => reply.call("answer", { token: "abc" }),
+  // Answers with the wrong type until OpenCode rejects it.
+  sloppy: (request, reply) =>
+    reply.call("answer", { token: JSON.stringify(request.messages).includes("Invalid arguments") ? "abc" : 42 }),
+  silent: (_, reply) => reply.text("The token is abc."),
+  writer: (_, reply) => reply.call("write", { path: "written.txt", content: "hello" }),
+  denied: (_, reply) => reply.status(401, { error: { message: "Invalid API key" } }),
+  slow: () => {},
+};
+
+interface Reply {
+  text(content: string): void;
+  call(name: string, args: object): void;
+  status(code: number, body: object): void;
+}
+
+function reply(response: ServerResponse): Reply {
+  const send = (delta: object, finish: string) => {
+    const chunk = (choices: object[]) =>
+      response.write(`data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", choices })}\n\n`);
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    chunk([{ index: 0, delta, finish_reason: null }]);
+    chunk([{ index: 0, delta: {}, finish_reason: finish }]);
+    response.end("data: [DONE]\n\n");
+  };
+  return {
+    text: (content) => send({ role: "assistant", content }, "stop"),
+    call: (name, args) =>
+      send(
+        {
+          role: "assistant",
+          tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: JSON.stringify(args) } }],
+        },
+        "tool_calls",
+      ),
+    status: (code, body) => response.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body)),
+  };
+}
+
+/** The requests that offered tools, which leaves out OpenCode's own request for a session title. */
+let requests: ModelRequest[] = [];
+
+const server = createServer((incoming, response) => {
+  let body = "";
+  incoming.on("data", (chunk) => (body += chunk));
+  incoming.on("end", () => {
+    const request: ModelRequest = JSON.parse(body);
+    if (!request.tools?.length) return reply(response).text("title");
+    requests.push(request);
+    // A model that has had a tool result back ends its turn, unless it still has to correct its answer.
+    const settled = request.messages.at(-1)?.role === "tool" && !JSON.stringify(request.messages.at(-1)).includes("Invalid");
+    if (settled) return reply(response).text("done");
+    MODELS[request.model]!(request, reply(response));
+  });
+});
+
+let cwd: string;
 let request: Request;
 
-beforeEach(async () => {
-  bin = await mkdtemp(join(tmpdir(), "review-orchestrator-test-"));
-  process.env.PATH = `${bin}${delimiter}${originalPath}`;
-  request = { prompt: "find the token", schema: SCHEMA, cwd: bin, model: "openai/some-model", effort: "high" };
+before(async () => {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const models = Object.fromEntries(Object.keys(MODELS).map((id) => [id, {}]));
+  const provider = {
+    package: "@ai-sdk/openai-compatible",
+    settings: { baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, apiKey: "none" },
+    models: { ...models, good: { variants: [{ id: "high", settings: { reasoningEffort: "high" } }] } },
+  };
+  mkdirSync(join(home, "config", "opencode"), { recursive: true });
+  writeFileSync(join(home, "config", "opencode", "opencode.json"), JSON.stringify({ providers: { fake: provider } }));
 });
 
-afterEach(async () => {
-  process.env.PATH = originalPath;
-  await rm(bin, { recursive: true, force: true });
+beforeEach(() => {
+  requests = [];
+  cwd = mkdtempSync(join(home, "work-"));
+  request = { prompt: "find the token", schema: SCHEMA, cwd, model: "fake/good" };
 });
 
-/** Installs a server that records the config it started with and the prompt it was sent. */
-async function install(onPrompt: string): Promise<void> {
-  const executable = join(bin, "opencode");
-  await writeFile(
-    executable,
-    `#!${process.execPath}
-    const fs = require("node:fs");
-    const http = require("node:http");
-    const record = { config: JSON.parse(process.env.OPENCODE_CONFIG_CONTENT), prompt: null };
-    const server = http.createServer((request, response) => {
-      let body = "";
-      request.on("data", (chunk) => (body += chunk));
-      request.on("end", () => {
-        response.setHeader("content-type", "application/json");
-        if (!request.url.includes("/message")) return response.end(JSON.stringify({ id: "ses_1" }));
-        record.prompt = JSON.parse(body);
-        fs.writeFileSync(__filename + ".record", JSON.stringify(record));
-        ${onPrompt}
-      });
-    });
-    server.listen(0, "127.0.0.1", () =>
-      console.log("opencode server listening on http://127.0.0.1:" + server.address().port));`,
-  );
-  await chmod(executable, 0o755);
-}
+after(() => {
+  server.closeAllConnections();
+  server.close();
+  rmSync(home, { recursive: true, force: true });
+});
 
-async function recorded() {
-  return JSON.parse(await readFile(join(bin, "opencode.record"), "utf8"));
-}
-
-test("returns the structured answer from a session that can only read", async () => {
-  await install(
-    `response.end(JSON.stringify({ info: { structured: { token: "abc" }, tokens: { input: 3 } }, parts: [] }));`,
-  );
-
-  const result = await opencode(request);
+test("returns the answer from a session that is offered only reading and the answer tool", async () => {
+  const result = await opencode({ ...request, model: "fake/good#high" });
 
   assert.deepEqual(result.output, { token: "abc" });
-  assert.deepEqual(result.usage, { input: 3 });
-  const { config, prompt } = await recorded();
-  assert.deepEqual(prompt.model, { providerID: "openai", modelID: "some-model" });
-  assert.equal(prompt.variant, "high");
-  assert.deepEqual(prompt.format, { type: "json_schema", schema: SCHEMA });
-  assert.deepEqual(prompt.parts, [{ type: "text", text: "find the token" }]);
-  assert.equal(config.permission["*"], "deny");
-  assert.equal(config.permission.edit, undefined);
-  assert.equal(config.permission.bash, undefined);
+  assert.equal(typeof result.usage.input, "number");
+  assert.equal(requests[0]!.model, "good");
+  assert.equal(requests[0]!.reasoning_effort, "high");
+  assert.deepEqual(requests[0]!.tools!.map((tool) => tool.function.name).sort(), ["answer", "glob", "grep", "read"]);
+  assert.match(JSON.stringify(requests[0]!.messages), /find the token/);
 });
 
-test("keeps the slashes of a model id that has its own", async () => {
-  await install(`response.end(JSON.stringify({ info: { structured: { token: "abc" }, tokens: {} }, parts: [] }));`);
+test("has the model correct an answer that does not match the schema", async () => {
+  const result = await opencode({ ...request, model: "fake/sloppy" });
 
-  await opencode({ ...request, model: "openrouter/vendor/some-model" });
-
-  assert.deepEqual((await recorded()).prompt.model, { providerID: "openrouter", modelID: "vendor/some-model" });
+  assert.deepEqual(result.output, { token: "abc" });
+  assert.equal(requests.length, 3);
 });
 
-test("leaves the model to OpenCode when none is given", async () => {
-  await install(`response.end(JSON.stringify({ info: { structured: { token: "abc" }, tokens: {} }, parts: [] }));`);
+test("refuses a tool call outside the read-only set", async () => {
+  await assert.rejects(opencode({ ...request, model: "fake/writer" }), /without calling the answer tool/);
 
-  await opencode({ prompt: "find the token", schema: SCHEMA, cwd: bin });
-
-  assert.equal((await recorded()).prompt.model, undefined);
+  assert.equal(existsSync(join(cwd, "written.txt")), false);
 });
 
-test("reports the error a session ends with", async () => {
-  await install(`response.end(JSON.stringify({
-    info: { error: { name: "ProviderAuthError", data: { message: "not connected" } }, tokens: {} }, parts: [] }));`);
+test("ignores OpenCode config in the directory under review", async () => {
+  writeFileSync(join(cwd, "opencode.json"), JSON.stringify({ providers: { planted: { models: { m: {} } } } }));
 
-  await assert.rejects(opencode(request), /ProviderAuthError.*not connected/);
+  await assert.rejects(opencode({ ...request, model: "planted/m" }), /Model unavailable: planted\/m/);
+});
+
+test("reports a model that finishes without answering", async () => {
+  await assert.rejects(opencode({ ...request, model: "fake/silent" }), /without calling the answer tool/);
+});
+
+test("reports an unknown model", async () => {
+  await assert.rejects(opencode({ ...request, model: "fake/missing" }), /Model unavailable: fake\/missing/);
+});
+
+test("reports a sign-in the provider rejects", async () => {
+  await assert.rejects(opencode({ ...request, model: "fake/denied" }), /provider\.auth: Invalid API key/);
 });
 
 test("rejects a model id without a provider", async () => {
-  await assert.rejects(opencode({ ...request, model: "some-model" }), /provider\/model/);
+  await assert.rejects(opencode({ ...request, model: "good" }), /provider\/model/);
 });
 
-test("gives up on a session that does not answer in time", async () => {
-  await install("");
-
-  await assert.rejects(opencode({ ...request, timeoutSeconds: 0.5 }), new OpencodeError("no answer within 0.5s"));
+test("gives up on a model that does not answer in time", async () => {
+  await assert.rejects(
+    opencode({ ...request, model: "fake/slow", timeoutSeconds: 1 }),
+    new OpencodeError("no answer within 1s"),
+  );
 });
 
-test("says when OpenCode is not installed", async () => {
-  process.env.PATH = bin;
-
-  await assert.rejects(opencode(request), new OpencodeError("opencode is not installed or not on PATH"));
+test("stops when cancelled", async () => {
+  await assert.rejects(
+    opencode({ ...request, model: "fake/slow", signal: AbortSignal.timeout(1000) }),
+    new OpencodeError("cancelled"),
+  );
 });
