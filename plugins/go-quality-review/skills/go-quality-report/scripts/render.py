@@ -59,8 +59,8 @@ def progress_summary(reconciliation, findings):
     progress = f"{verified} of {len(prior)} prior {unit} fixed" if prior else "No prior findings"
     if verified:
         progress += " (" + count_labels(dispositions, (("fixed_in_source", "in source"), ("shipped", "shipped"))) + ")"
-    remaining = count_labels(dispositions, (("still_open", "still open"), ("superseded", "superseded"),
-                                            ("unverified", "unverified")))
+    remaining = count_labels(dispositions, (("still_open", "still open"), ("reclassified", "reclassified"),
+                                            ("superseded", "superseded"), ("unverified", "unverified")))
     if remaining:
         progress += ". " + remaining
     carried_prior = {prior_id for row in reconciliation["current"] if row["origin"] == "carried_forward"
@@ -72,21 +72,37 @@ def progress_summary(reconciliation, findings):
 
     by_id = {row["id"]: row["origin"] for row in reconciliation["current"]}
     origins = Counter(by_id.values())
-    new_origins = {"pre_existing": "pre-existing", "fix_consequence": "from fixes",
-                   "new_feature": "from new features", "other_change": "from other changes"}
-    newly_reported = [f for f in findings if by_id[f["id"]] in new_origins]
     current = []
     if origins["carried_forward"]:
         current.append(f"{origins['carried_forward']} carried forward")
-    if newly_reported:
-        severities = Counter(severity(f, "overall") for f in newly_reported)
-        breakdown = count_labels(severities, ((s, s) for s in SEVERITIES))
-        current.append(f"{len(newly_reported)} newly reported ({breakdown})")
-        current.append("Origins include " + count_labels(origins, new_origins.items()))
+    for origin, label in (("fix_consequence", "introduced by fixes"),
+                          ("new_feature", "introduced by new features"),
+                          ("other_change", "introduced by other changes"),
+                          ("pre_existing", "newly identified in older code")):
+        if origins[origin]:
+            severities = Counter(severity(f, "overall") for f in findings if by_id[f["id"]] == origin)
+            breakdown = count_labels(severities, ((s, s) for s in SEVERITIES))
+            current.append(f"{origins[origin]} {label} ({breakdown})")
     if origins["unknown"]:
         current.append(f"{origins['unknown']} of unknown origin")
     return ["**Verified progress** — " + progress + ".", "",
             "**Current findings** — " + (". ".join(current) or "No findings in the current record") + "."]
+
+
+def trend_summary(prior, data, reconciliation):
+    current = reconciliation["current"]
+    regressions = sum(row.get("regression") is True for row in current)
+    uncertain = sum(row["origin"] not in ("carried_forward", "pre_existing") and "regression" not in row
+                    for row in current)
+    lines = [f"**Confirmed regressions** — {regressions}. Unclassified for regression: {uncertain}."]
+    trend = reconciliation.get("trend", {"status": "Incomparable", "evidence": "No matched change analysis."})
+    lines += ["", f"**Maintainability trend** — {trend['status']}. {inline(trend['evidence'])}"]
+    if "maintainability" in prior:
+        before, after = ({r["dimension"]: r["rating"] for r in d["maintainability"]["rows"]}
+                         for d in (prior, data))
+        changes = [f"{name} {before[name]} → {after[name]}" for name in DIMENSIONS if before[name] != after[name]]
+        lines += ["", "**Rating changes** — " + (", ".join(changes) or "None") + "."]
+    return lines
 
 
 def render(data, topic=None, comparison=None):
@@ -102,15 +118,32 @@ def render(data, topic=None, comparison=None):
     scoped_topics = [t for t in data["topics"] if topic == "overall" or t["id"] == topic]
     rationale = data["rationale"] if topic == "overall" else scoped_topics[0]["rationale"]
     title = "Go Quality Report" if topic == "overall" else TOPICS[topic]
-    lines = [f"# {title} — {grade['overall']}"]
+    modern = data["version"] == 2
+    if modern:
+        label = "Topic" if topic != "overall" else "Change" if data["mode"] == "changeset" else "Engineering"
+        lines = [f"# {title} · **{label} grade** — {grade['overall']} · **Defect risk** — {grade['risk']}", ""]
+        for f in data["findings"]:
+            if assessments(f, topic) and "release" in f:
+                lines += [f"- **{f['id']}** {inline(f['release'])}"]
+        if lines[-1]:
+            lines.append("")
+    else:
+        lines = [f"# {title} — {grade['overall']}"]
     if comparison is not None:
         prior, reconciliation = comparison
         prior_rows, current_rows = comparison_rows(prior, data, reconciliation)
-        lines += ["", *progress_summary(reconciliation, data["findings"]), ""]
+        if not modern:
+            lines.append("")
+        lines += [*progress_summary(reconciliation, data["findings"]), ""]
+        if modern:
+            lines += [*trend_summary(prior, data, reconciliation), ""]
+    coverage = inline("; ".join(f"{c['id']}: {c['status']} — {c['reason']}" for c in ledger["coverage"]))
+    if modern and grade["coverage_gaps"]:
+        coverage = "Incomplete — " + coverage
     lines += ["Scope: " + inline(data["mode"] + "; " + data["scope"]),
-             "Coverage: " + inline("; ".join(f"{c['id']}: {c['status']} — {c['reason']}" for c in ledger["coverage"])),
+             "Coverage: " + coverage,
              "Rationale: " + inline(rationale)]
-    if ledger["findings"] or grade["overall"] not in ("Not applicable", "Insufficient evidence"):
+    if ledger["findings"] or (not grade["coverage_gaps"] and grade["overall"] not in ("Not applicable", "Insufficient evidence")):
         lines.append("Finding counts: " + ", ".join(f"{s}={grade['unique_finding_counts'][s]}" for s in SEVERITIES))
     if grade["assessed_scope_grade"]:
         lines.append("Assessed-scope defect grade: " + grade["assessed_scope_grade"] + " (reviewed areas only)")
@@ -138,7 +171,8 @@ def render(data, topic=None, comparison=None):
     lines += ["", "## Strengths", ""]
     strengths = [s for s in data["strengths"] if topic == "overall" or topic in s["topics"]]
     for s in sorted(strengths, key=lambda s: int(s["id"][1:])):
-        lines.append(f"- [{s['id']}] " + inline(s["description"] + " — " + evidence_text(s["evidence"])))
+        badge = "**Exceptional** " if s.get("exceptional") else ""
+        lines.append(f"- [{s['id']}] " + badge + inline(s["description"] + " — " + evidence_text(s["evidence"])))
     if not strengths:
         lines.append("None verified.")
     for s in ledger["safeguards"]:
@@ -164,6 +198,8 @@ def render(data, topic=None, comparison=None):
         lines += table(("Topic", "Grade/state", "Assessed chunks and coverage limits", "Cards"), card_rows)
         lines += ["", "## Maintainability profile", ""]
         profile = data["maintainability"]
+        if "impact" in profile:
+            lines += ["Weakness impact: " + profile["impact"], ""]
         by_dimension = {r["dimension"]: r for r in profile["rows"]}
         lines += table(("Dimension", "Rating", "Confidence", "Evidence / counterevidence", "Scope / next validation"), [
             (name, by_dimension[name]["rating"], by_dimension[name]["confidence"], by_dimension[name]["evidence"], by_dimension[name]["limits"])
@@ -184,6 +220,13 @@ def render(data, topic=None, comparison=None):
         lines += (table(("Prior ID", "Finding", "Disposition", "Current IDs", "Evidence"), prior_rows)
                   if prior_rows else ["No prior findings."])
         lines += ["", "### Current findings", ""]
+        if modern:
+            decisions = {r["id"]: r for r in reconciliation["current"]}
+            for i, row in enumerate(current_rows):
+                decision = decisions[row[0]]
+                if "regression" in decision:
+                    status = "regression" if decision["regression"] else "no regression"
+                    current_rows[i] = (*row[:2], f"{row[2]} ({status})", *row[3:])
         lines += (table(("Current ID", "Finding", "Origin", "Prior IDs", "Evidence"), current_rows)
                   if current_rows else ["No current findings."])
     return "\n".join(lines).rstrip() + "\n"

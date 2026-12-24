@@ -12,7 +12,7 @@ Follow [review-record.md](review-record.md). Worker records and overall synthesi
 
 The standard report contains, in order:
 
-1. Topic or `Go Quality Report` title with computed grade/state; Scope, Coverage, Rationale and computed Finding counts. Incomplete reports omit zero counts and may include an assessed-scope defect grade when defects are confirmed.
+1. Put both values in the title, for example `# Go Quality Report · **Engineering grade** — A · **Defect risk** — Critical`. Use Change or Topic for the other grade types. Follow with scoped release decisions and verified progress when comparable. Prefix incomplete coverage with `Coverage: Incomplete — `. Include Scope, Coverage, Rationale and computed Finding counts. Incomplete reports retain known risks without claiming clearance.
 2. **Findings summary:** ID, Severity, Topic, Finding / consequence, Evidence, Correction. Every counted cause appears once, ordered by severity then numeric ID.
 3. **Finding details:** one matching ID/title with Severity, Topic, Status, Trigger, Evidence, Consequence, Correction and Verification. Verification is proposed; actual execution is recorded separately. Include analysis and source provenance.
 4. **Strengths:** verified choices and evidence, plus independently supported safeguards.
@@ -20,8 +20,8 @@ The standard report contains, in order:
 6. Overall only: **Report cards**, with all nine topics, calculated grade/state, coverage and source-card references; then the seven-row **Maintainability profile**, with separate cleanliness, structure and extensibility conclusions.
 7. **Ungraded decisions**, when present: rejected candidates, unresolved evidence and merges into canonical findings.
 
-For comparable repeat overall audits, render verified progress immediately below the grade. Count prior dispositions by prior ID, then current origins and newly reported severities by current ID. Keep unknown origins separate. Append the full comparison after the standard sections and retain the independent record, baseline and reconciliation alongside the report.
+For comparable repeat overall audits, render verified progress immediately below the grade. Count prior dispositions by prior ID. Separate carried causes, defects introduced since the baseline, newly discovered older behavior and unknown origins by current ID. Keep reclassifications separate from fixes. Append the full comparison after the standard sections and retain the independent record, baseline and reconciliation alongside the report.
 
-Empty findings retain the table header and `None found.` in summary and details. Unsupported strengths say `None verified.`. Not applicable and Insufficient evidence retain the structure without implying a clean assessment. Topic reports grade only their topic; distinct supported topic severities remain visible in overall finding details. Profile ratings never alter defect arithmetic.
+Empty findings retain the table header and `None found.` in summary and details. Unsupported strengths say `None verified.`. Not applicable and Insufficient evidence retain the structure without implying a clean assessment. Topic reports grade only their topic; distinct supported topic severities remain visible in overall finding details. Profile ratings determine engineering quality. Keep the risk visible even for A+ engineering.
 
 Deliver the rendered report as both saved artifact and final response unless the user requests another presentation. Link long evidence rather than expanding table cells or dropping findings. With no Python, use this same structure manually and disclose that the report was not deterministically rendered. Maintainability-only requests continue to use the [profile contract](maintainability.md), without fabricating topic grades.

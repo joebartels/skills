@@ -55,4 +55,4 @@ Reserve independent second looks for high-impact uncertain claims or unresolved 
 
 ## Maintainability obligations
 
-For codebase profiles, assign representative flows, realistic change scenarios, rule ownership and complexity outliers across coherent areas using [maintainability](maintainability.md). Reuse topic evidence when its snapshot and scope match, but do not infer maintainability from defect grades. One owner reconciles cross-domain change locality and boundary costs. Collect per-row confidence and counterevidence, not just favorable examples. A profile-only request does not require another nine-topic audit.
+For codebase profiles, assign representative flows, realistic change scenarios, rule ownership and complexity outliers across coherent areas using [maintainability](maintainability.md). Reuse topic evidence when its snapshot and scope match, but judge maintainability from the profile independently of defect counts. One owner reconciles cross-domain change locality and boundary costs. Collect per-row confidence and counterevidence, not just favorable examples. A profile-only request does not require another nine-topic audit.

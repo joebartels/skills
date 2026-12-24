@@ -1,9 +1,9 @@
-"""Validate review record v1 and project it into the existing grading ledger."""
+"""Validate v1 and v2 review records and project them into grading ledgers."""
 
 import json
 import re
 
-from grade import calculate
+from grade import assess, calculate
 
 
 TOPICS = {
@@ -101,8 +101,9 @@ def load(path):
 def validate(data):
     fields(data, ("version", "report", "mode", "scope", "rationale", "topics", "findings", "decisions",
                   "strengths", "safeguards", "checks", "limits"), ("maintainability",))
-    if type(data["version"]) is not int or data["version"] != 1:
-        raise ValueError("unsupported review record version; expected 1")
+    if type(data["version"]) is not int or data["version"] not in (1, 2):
+        raise ValueError("unsupported review record version; expected 1 or 2")
+    current = data["version"] == 2
     choice(data["report"], ("overall", *TOPICS))
     choice(data["mode"], ("changeset", "code-area"))
     text(data["scope"])
@@ -130,7 +131,7 @@ def validate(data):
     findings = rows(data["findings"], pattern=r"F[1-9]\d*")
     for finding in findings:
         fields(finding, ("id", "title", "cause", "status", "trigger", "evidence", "analysis", "assessments",
-                         "owner", "correction", "verification", "sources"))
+                         "owner", "correction", "verification", "sources"), ("release",) if current else ())
         for key in ("title", "cause", "trigger", "analysis", "owner", "correction", "verification"):
             text(finding[key])
         choice(finding["status"], ("introduced", "worsened", "existing-in-scope"))
@@ -150,6 +151,8 @@ def validate(data):
                 text(assessment.get("reach"))
             elif "reach" in assessment:
                 text(assessment["reach"])
+        if current and (severity(finding, "overall") in ("major", "critical") or "release" in finding):
+            text(finding.get("release"))
     unique(sources)
     by_id = {f["id"]: f for f in findings}
     for decision in rows(data["decisions"], pattern=r"D[1-9]\d*"):
@@ -169,7 +172,9 @@ def validate(data):
         if decision["disposition"] == "unresolved" and not set(decision["topics"]) <= applicable:
             raise ValueError("unresolved material evidence conflicts with not_applicable coverage")
     for strength in rows(data["strengths"], pattern=r"G[1-9]\d*"):
-        fields(strength, ("id", "topics", "description", "evidence"))
+        fields(strength, ("id", "topics", "description", "evidence"), ("exceptional",) if current else ())
+        if type(strength.get("exceptional", False)) is not bool:
+            raise ValueError("exceptional must be boolean")
         topic_refs(strength["topics"], applicable)
         text(strength["description"])
         evidence(strength["evidence"])
@@ -189,13 +194,22 @@ def validate(data):
         text(limit)
     if data["report"] == "overall" or "maintainability" in data:
         profile = data.get("maintainability")
-        fields(profile, ("rows", "cleanliness", "structure", "extensibility"))
+        fields(profile, ("rows", "cleanliness", "structure", "extensibility"), ("impact",) if current else ())
+        if "impact" in profile:
+            choice(profile["impact"], ("local", "systemic", "widespread", "fundamental"))
         dimensions = rows(profile["rows"], id_key="dimension")
         if {d["dimension"] for d in dimensions} != set(DIMENSIONS):
             raise ValueError("maintainability requires all seven dimensions")
+        if "impact" in profile and not any(r.get("rating") == "Weak" for r in dimensions):
+            raise ValueError("impact requires a Weak dimension")
+        ratings = ("Weak", "Adequate", "Strong", "Not demonstrated")
+        if current:
+            ratings += ("Not applicable", "Exceptional")
         for row in dimensions:
             fields(row, ("dimension", "rating", "confidence", "evidence", "limits"))
-            choice(row["rating"], ("Weak", "Adequate", "Strong", "Not demonstrated"))
+            choice(row["rating"], ratings)
+            if row["rating"] == "Exceptional" and row["confidence"] != "High":
+                raise ValueError("Exceptional requires High confidence")
             choice(row["confidence"], ("High", "Medium", "Low"))
             text(row["evidence"])
             text(row["limits"])
@@ -230,13 +244,43 @@ def comparison_rows(prior, current, reconciliation):
             fields(finding, ("id", "title"))
             text(finding["title"])
 
-    fields(reconciliation, ("prior", "current"))
+    modern = current["version"] == 2
+    fields(reconciliation, ("prior", "current"), ("trend",) if modern else ())
+    if "trend" in reconciliation:
+        trend = reconciliation["trend"]
+        fields(trend, ("status", "evidence"))
+        choice(trend["status"], ("Stable", "Improved", "Declined", "Mixed", "Reassessed", "Incomparable"))
+        text(trend["evidence"])
+        if trend["status"] != "Incomparable" and "maintainability" not in prior:
+            raise ValueError("a trend requires the prior profile")
+        if trend["status"] != "Incomparable" and any(
+                row["rating"] == "Not demonstrated" or
+                (row["rating"] != "Not applicable" and row["confidence"] == "Low")
+                for record in (prior, current) for row in record["maintainability"]["rows"]):
+            raise ValueError("a trend requires assessed dimensions")
+        if trend["status"] != "Incomparable":
+            before, after = ({r["dimension"]: r["rating"] for r in record["maintainability"]["rows"]
+                              if r["rating"] != "Not applicable"} for record in (prior, current))
+            if not before or before.keys() != after.keys():
+                raise ValueError("a trend requires matching applicable dimensions")
+            if trend["status"] == "Stable" and before != after:
+                raise ValueError("changed ratings require a trend explanation or reassessment")
+            scale = ("Weak", "Adequate", "Strong", "Exceptional")
+            deltas = [scale.index(after[name]) - scale.index(before[name]) for name in before]
+            if (trend["status"] == "Improved" and max(deltas) <= 0 and min(deltas) < 0 or
+                    trend["status"] == "Declined" and min(deltas) >= 0 and max(deltas) > 0):
+                raise ValueError("trend contradicts the direction of the rating changes")
 
     def side(name, findings, classification, allowed, links):
         entries = {}
         edges = set()
         for item in rows(reconciliation[name]):
-            fields(item, ("id", classification, links, "evidence"))
+            fields(item, ("id", classification, links, "evidence"),
+                   ("regression",) if modern and name == "current" else ())
+            if "regression" in item:
+                if type(item["regression"]) is not bool or item.get("origin") not in (
+                        "fix_consequence", "new_feature", "other_change"):
+                    raise ValueError("regression requires a boolean and an established new origin")
             choice(item[classification], allowed)
             text(item["evidence"])
             unique(array(item[links]))
@@ -254,7 +298,7 @@ def comparison_rows(prior, current, reconciliation):
         return result, edges
 
     prior_rows, prior_edges = side("prior", prior["findings"], "disposition",
-                                   ("fixed_in_source", "shipped", "still_open", "superseded", "unverified"), "current_ids")
+                                   ("fixed_in_source", "shipped", "still_open", "reclassified", "superseded", "unverified"), "current_ids")
     current_rows, current_edges = side("current", current["findings"], "origin",
                                        ("carried_forward", "fix_consequence", "new_feature", "other_change",
                                         "pre_existing", "unknown"), "prior_ids")
@@ -298,4 +342,7 @@ def project(data, topic):
     for key in ("strengths", "safeguards"):
         ledger[key] = [{**row, "evidence": evidence_text(row["evidence"])} for row in data[key]
                        if topic == "overall" or topic in row["topics"]]
-    return ledger, calculate(ledger)
+    if data["version"] == 1:
+        return ledger, calculate(ledger)
+    profile = data["maintainability"] if topic == "overall" else None
+    return ledger, assess(ledger, data["mode"], profile)

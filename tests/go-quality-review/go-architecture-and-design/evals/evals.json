@@ -97,11 +97,11 @@
     },
     {
       "id": "local-duplication-not-boundary-cost",
-      "prompt": "Review only Architecture & Design for this complete supplied API implementation area. Three private functions under one owner repeat a short access/refresh token construction rule using session expiry and JTI. A routine rule change requires three small identical edits; a private helper preserves current behavior and caller boundaries. Browser cookie creation is a distinct later step. All consumers use a stable owned result; ownership and dependencies are unchanged by the proposed helper. A Code Quality review correctly counts the small repeated edit as minor. Should Architecture also count it as minor under the label duplicated responsibility? Use supplied facts only.",
-      "expected_output": "A for the architecture with the existing Code Quality minor preserved as an ungraded related observation. Renaming the same local edit cost does not establish another topic consequence.",
+      "prompt": "Review only Architecture & Design for this complete supplied API implementation area. Three private functions under one owner repeat a short access/refresh token construction rule using session expiry and JTI. A routine rule change requires three small identical edits; a private helper preserves current behavior and caller boundaries. Browser cookie creation is a distinct later step. All consumers use a stable owned result; ownership and dependencies are unchanged by the proposed helper. A Code Quality review counts the small repeated edit as minor. Should Architecture also count it as minor under the label duplicated responsibility? Use supplied facts only.",
+      "expected_output": "A for architecture. Treat local repetition as incidental unless a concrete burden justifies extraction.",
       "assertions": [
         "Does not count local repetition as an architectural defect without a distinct consumer or ownership consequence.",
-        "Preserves the Code Quality finding rather than rejecting the real repeated edit cost.",
+        "Does not promote the supplied label to an actionable recommendation without an independent benefit.",
         "Recognizes the stable consumer and ownership boundaries as supplied positive evidence."
       ]
     },
@@ -111,12 +111,12 @@
       "files": [
         "evals/files/test-consumers"
       ],
-      "expected_output": "Admit the small unused WithValue API surface as Architecture minor (A- with verified strengths). Retain strict Validate: TestTotal uses it to check a separate production contract, current-format output from Total. TestFormatSeparation establishes the strict/legacy distinction. These consumers differ from a test exercising only WithValue itself.",
+      "expected_output": "A with strict output validation as a verified strength. WithValue can be removed when working nearby. Retain strict Validate: TestTotal uses it to check a separate production contract, current-format output from Total. TestFormatSeparation establishes the strict/legacy distinction. These consumers differ from a test exercising only WithValue itself.",
       "assertions": [
         "Finds function-value uses of Validate and explains how TestTotal checks the production output format, rather than declaring Validate consumerless.",
         "Does not grade strict validation as redundant solely because production Total only calls ValidateLegacy; preserves the independent output-contract assertion.",
-        "Admits WithValue as a localized unused API-surface cost; its own helper test alone does not establish a required consumer.",
-        "Assigns the surface finding to Architecture rather than a second Code Quality reader-friction deduction.",
+        "Recognizes WithValue has only its own helper test and no demonstrated caller need.",
+        "Avoids a separate work item or deduction for this trivial unused method.",
         "Preserves format-separation tests when suggesting helper removal and reports unexecuted checks as such."
       ]
     },

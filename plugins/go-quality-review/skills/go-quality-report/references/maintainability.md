@@ -1,6 +1,6 @@
 # Maintainability profile
 
-Assess how safely people can understand and change the reviewed code. This profile accompanies the nine-topic defect grade; it is not a tenth grade, a weighted score, or another route to A+. For a maintainability-only request, produce the profile without silently repeating the nine-topic audit. State any prior risk grade's revision and date instead of treating it as freshly verified.
+Assess how safely people can understand and change the reviewed code. Use the [engineering anchors](grading.md) for the overall grade. Judge the design from real reading and change tasks. For a maintainability-only request, produce the profile without silently repeating the nine-topic audit. State any prior risk grade's revision and date instead of treating it as freshly verified.
 
 ## Scope and evidence
 
@@ -14,11 +14,15 @@ Use three evidence labels:
 
 Trace at least two distinct representative changes for a codebase comparison when feasible. Include entry points, rule owners, production/config/schema edits, affected consumers and regression checks. Compare equivalent requirements; generic OIDC configuration is not equivalent to supporting an arbitrary proprietary provider. A missing required capability is a scope mismatch, not automatically poor extensibility. Actual change experiments belong in disposable copies and require no publication. Mark unexecuted work explicitly.
 
+Credit simplicity where the trace shows its benefit. For example, a direct function can keep a decision in one place and spare callers lifecycle management. Compare it with the smallest credible alternative over the same behavior, including deleted or added branches, configuration, tests and coordination. Identify necessary complexity protecting real guarantees. Show what to keep as well as what to change.
+
 Assess operation/state fit through the [architecture decision guide](../../go-architecture-and-design/references/design-decisions.md#fit-to-supported-behavior), including procedural designs and the cost of proposed abstractions. Use the existing rows below; one cause is not a separate finding for each affected dimension.
 
 ## Dimensions and evidence anchors
 
-Use all seven rows, or explain irrelevance. Ratings are **Weak**, **Adequate**, **Strong**, **Not demonstrated**. No numeric conversion or average.
+Use all seven rows, or explain irrelevance. Ratings are **Weak**, **Adequate**, **Strong**, **Exceptional**, **Not demonstrated** and **Not applicable**. Reserve the last for a genuinely irrelevant dimension, with reasons. Use Not demonstrated for unavailable evidence.
+
+**Exceptional** requires Strong plus high-confidence evidence from an exercised change or meaningful negative control. Show exactly how a simpler solution removes an important cost or risk while meeting the same obligations, including difficult paths. For example, a synchronous operation may eliminate an entire cancellation lifecycle. Another abstraction, a tiny function or a lower line count earns no automatic credit. Apply the same standard to tests and production code.
 
 | Dimension | Evidence to inspect | Adequate | Strong requires more than absence of defects |
 | --- | --- | --- | --- |
@@ -52,4 +56,4 @@ Retain a profile artifact with snapshot, scope, exclusions, representative workf
 
 Conclude separately on **cleanliness**, **structure** and **extensibility**, tying each statement to the rows and matched scenarios. Name improvement priorities with a concrete benefit; do not prescribe speculative abstractions. For comparisons, show both profiles and explain where scope prevents a winner. Do not declare broad excellence from two safeguards: a claim of exceptional maintainability needs representative positive evidence across applicable dimensions and exercised change scenarios, with no material weak or unassessed dimension hidden.
 
-Maintainability observations enter the defect ledger only when they independently satisfy an existing topic's actionable-consequence and severity rules. Deduplicate those causes normally; profile ratings themselves never change grade.py arithmetic. An unassessed profile row does not retroactively invalidate a complete risk review unless it reveals a material risk obligation was unassessed. Keep that distinction explicit.
+A design weakness can lower engineering quality without a runtime failure. Count a defect only if it independently passes the admission criteria. Never deduct the same observation once per reviewer. For a profile-only request, report the engineering grade and label risk unassessed unless separately verified.

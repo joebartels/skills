@@ -89,10 +89,10 @@
     {
       "id": "small-repeated-edit",
       "prompt": "Review Code Quality & Go Idioms for a complete supplied area. login.go:20, refresh.go:30 and exchange.go:40 repeat the same short access/refresh token construction sequence, taking expiry and JTI directly from the session. The maintained contract requires that pair to use the same session values; a source trace shows changing this shared issuance rule requires repeating the small edit in each function. All three are maintained by the same API owner and currently agree; no hidden interactions, different classifications, caller failures or independently evolving policy owners are established. Browser cookie creation is a separate step only where needed. retry.go:10 has a local stopRetry boolean that is true when retrying; its eight-line helper has an explanatory comment, correct branches and tests. A reviewer calls both moderate because future edits might introduce a bug. Assess only this evidence.",
-      "expected_output": "B+ for two minor causes: a small synchronized policy edit and local naming inversion. The hypothetical future bug does not establish moderate impact. Retain genuine maintenance findings and propose proportionate changes.",
+      "expected_output": "A with the centralized session inputs and verified retry behavior as strengths. Neither small local edit merits its own work item.",
       "assertions": [
-        "Counts two minor causes rather than promoting either to moderate from hypothetical future mistakes.",
-        "Explains the bounded repeated edit and local semantic inversion as current maintenance/reading costs.",
+        "Avoids both grade deductions and a separate cleanup backlog.",
+        "Weighs the bounded local costs against adding a helper and acknowledges the existing retry comment and tests.",
         "Keeps browser-specific cookie handling separate from any shared token-pair helper.",
         "Does not require a general Client hierarchy or broad issuance redesign."
       ]

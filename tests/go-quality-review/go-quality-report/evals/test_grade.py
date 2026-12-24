@@ -58,4 +58,44 @@ class GradeTests(unittest.TestCase):
         data=ledger(('major',));data['coverage'][0]['status']='not_applicable'
         with self.assertRaises(ValueError):grade.calculate(data)
 
+def profile(ratings):
+    return {"rows": [{"rating": rating, "confidence": "High"} for rating in ratings]}
+
+
+class EngineeringTests(unittest.TestCase):
+    def test_grade_boundaries(self):
+        for n, expected in enumerate(("B", "B", "B", "B+", "A-", "A", "A", "A")):
+            rows = ["Strong"] * n + ["Adequate"] * (7 - n)
+            self.assertEqual(grade.engineering_grade(profile(rows)), expected)
+        for ratings, expected in [
+            (["Exceptional"] * 4 + ["Strong"] * 3, "A+"),
+            (["Exceptional"] * 3 + ["Strong"] * 4, "A"),
+            (["Exceptional"] * 6 + ["Adequate"], "A"),
+            (["Weak"] + ["Strong"] * 6, "B-"),
+            (["Weak"] * 2 + ["Strong"] * 5, "C"),
+            (["Strong", "Strong", "Adequate"] + ["Not applicable"] * 4, "A-"),
+            (["Not applicable"] * 7, "Insufficient evidence"),
+            (["Not demonstrated"] + ["Strong"] * 6, "Insufficient evidence"),
+        ]:
+            self.assertEqual(grade.engineering_grade(profile(ratings)), expected)
+
+    def test_quality_and_risk_are_independent(self):
+        design = profile(["Adequate"] * 7)
+        for inventory, risk in [([], "Clear"), (["minor"] * 20, "Low"), (["moderate"], "Moderate"),
+                                (["major", "moderate"], "High"), (["critical"], "Critical")]:
+            result = grade.assess(ledger(inventory), "code-area", design)
+            self.assertEqual((result["overall"], result["risk"]), ("B", risk))
+        design["rows"][0]["confidence"] = "Low"
+        result = grade.assess(ledger(["major"]), "code-area", design)
+        self.assertEqual((result["overall"], result["risk"]), ("Insufficient evidence", "High"))
+
+    def test_change_caps_and_scope(self):
+        for inventory, expected in [([], "A"), (["minor"], "A-"), (["moderate"], "B"),
+                                    (["major"], "C"), (["critical"], "F")]:
+            result = grade.assess(ledger(inventory), "changeset", profile(["Adequate"] * 7))
+            self.assertEqual(result["overall"], expected)
+        self.assertEqual(grade.change_grade("D", "A-"), "D")
+        self.assertEqual(grade.change_grade("A+"), "A+")
+
+
 if __name__ == '__main__': unittest.main()

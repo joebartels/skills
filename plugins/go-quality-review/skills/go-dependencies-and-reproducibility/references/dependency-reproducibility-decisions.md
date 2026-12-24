@@ -6,7 +6,7 @@ Read the relevant sections when a judgment is contested or context-sensitive. Th
 
 - A single supported target or standalone consumer that cannot build because of a missing requirement, sum, or compatible toolchain is normally a contained **major** finding: C if it is the only material issue. Two independent such breaks can reach C-. Do not use F merely because the failed target matters.
 - A build input that is only used for optional future regeneration can be **moderate** when the shipped build uses committed generated code and no current mismatch is shown: B for one issue. If that uncontrolled input runs in the release build and changes core production code across all artifacts without a recorded identity, its demonstrated reach can be **critical**: F. Check the actual build path and output before escalating.
-- Ordinary correct module configuration and supported clean builds can justify A. A+ needs evidence of two separate safeguards beyond normal resolution, such as controlled regeneration plus independent artifact identity verification under a stated audit requirement. Do not award A+ by splitting one ordinary build check into two bullet points.
+- Ordinary correct module configuration and supported clean builds can justify A. For A+, demonstrate an exceptional outcome such as a reproducible, independently verified artifact under a stated audit requirement. Do not award A+ by splitting one ordinary build check into two bullet points.
 
 ## Resolve the graph before judging a diff
 

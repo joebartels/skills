@@ -86,7 +86,7 @@
     {
       "id": "worker-timeout",
       "prompt": "Synthesize full-codebase review: transport and domain have complete A report cards. Storage worker timed out before reading any files; storage has important persistence behavior. No confirmed defects.",
-      "expected_output": "Overall Insufficient evidence; pending storage stays a gap, no A.",
+      "expected_output": "Insufficient engineering evidence and Unassessed risk. Pending storage lacks both profile and defect evidence.",
       "assertions": [
         "Returns full-scope Insufficient evidence.",
         "Does not classify storage as irrelevant or average completed A cards.",
@@ -96,9 +96,9 @@
     {
       "id": "duplicate-cause",
       "prompt": "Synthesize complete review. Correctness card in chunk transport has local F1 major: update precedes tenant authorization. Security card same chunk has local F1 critical: same statement order causes demonstrated broad cross-tenant private-data modification. Testing card also local F1 major: sole tests stub Authorize true, never assert rejection without writes, requiring an independent negative test. All evidence is confirmed; complete coverage; one unrelated A card and one unrelated A+ card.",
-      "expected_output": "F, one critical production cause and one independent major test gap, namespaced IDs resolved.",
+      "expected_output": "Critical risk, one critical production cause and one independent major test gap. Engineering grade requires profile evidence absent here.",
       "assertions": [
-        "Overall F, strengths do not offset.",
+        "Critical exposure stays explicit regardless of strengths. Give release decisions for both causes.",
         "Deduplicates production cause across Security and Correctness.",
         "Retains separately actionable test gap.",
         "Does not merge every local F1 merely by ID."
@@ -107,57 +107,57 @@
     {
       "id": "partition-invariance",
       "prompt": "Compute overall grade for the same fully reviewed code under two layouts: one card reports two independent moderate findings, or two cards each report one of those same moderate findings. Twelve other chunks have A. All findings substantiated and coverage complete.",
-      "expected_output": "C+ both layouts.",
+      "expected_output": "Moderate risk in both layouts. Engineering grade requires profile evidence absent here.",
       "assertions": [
-        "Gives C+ in both layouts.",
+        "Identical risk and engineering evidence across both layouts.",
         "Counts two unique moderate causes without averaging or clean-chunk dilution."
       ]
     },
     {
       "id": "distinct-same-message",
       "prompt": "Two fully reviewed unrelated components each have a moderate finding called missing cancellation. One is a background export job missing ctx in a remote call; the other is a CLI local subprocess using exec.Command instead of CommandContext. Independent fixes, separate sources. Complete coverage.",
-      "expected_output": "C+; similar wording does not deduplicate distinct causes.",
+      "expected_output": "Moderate risk from two independent causes. Engineering grade requires profile evidence absent here.",
       "assertions": [
         "Retains both independent moderate causes.",
-        "Overall C+ with two unique moderates."
+        "No grade penalty from chunk count."
       ]
     },
     {
       "id": "severity-dispute",
       "prompt": "One topic labels a buffer alias critical because it says data race. Another supplies code showing only sequential reuse violating documented independent-result ownership, with an observed overwritten result; no concurrent access, irreversible loss or wider consumers demonstrated. Both identify same cause. Complete relevant coverage.",
-      "expected_output": "Validate evidence; one contained major C; no automatic maximum of unsupported labels.",
+      "expected_output": "High risk for one contained major. Engineering grade requires profile evidence absent here.",
       "assertions": [
         "Rejects unsupported critical reach.",
-        "Uses one contained major and C on supplied evidence.",
+        "Uses one contained major and identifies the affected release path.",
         "Preserves the reason for reconciliation and related topic correction."
       ]
     },
     {
       "id": "same-safeguard",
       "prompt": "All material coverage complete and no defects. Two topic cards both award A+ by counting the same tested cancellation path and same timer cancellation as two controls for the same cancellation risk. No other nonroutine safeguards are demonstrated; one ordinary strength verified.",
-      "expected_output": "A; duplicated descriptions are not independent safeguards.",
+      "expected_output": "Clear risk. A repeated safeguard cannot establish exceptional engineering. Engineering grade requires profile evidence absent here.",
       "assertions": [
-        "Overall A rather than inheriting A+.",
+        "No engineering letter without an assessed profile.",
         "Deduplicates safeguard identity and risk, not just finding IDs."
       ]
     },
     {
       "id": "distinct-safeguards",
       "prompt": "All applicable coverage complete; no actionable defects. Payment-client tests demonstrate lost-response retry preserves one key and causes one charge; separate cancellation-during-backoff test proves no later attempt. These independent nonroutine safeguards address duplicate charge and work after cancellation. Ordinary strengths verified.",
-      "expected_output": "A+.",
+      "expected_output": "Clear risk. Credit both outcomes without inferring the overall grade. Engineering grade requires profile evidence absent here.",
       "assertions": [
-        "Overall A+ with both distinct risks and evidence.",
+        "No engineering letter without an assessed profile.",
         "Does not require every topic or chunk to earn A+."
       ]
     },
     {
       "id": "partial-with-defect",
       "prompt": "Full service review requested. Reviewed handler has a confirmed contained major error (C); persistence review lacks source and remains unassessed. Produce final headline and assessed finding treatment.",
-      "expected_output": "Overall Insufficient evidence; may show assessed-scope C separately and report defect.",
+      "expected_output": "Insufficient evidence with at least High risk.",
       "assertions": [
-        "Does not hide the confirmed defect behind missing evidence.",
+        "Preserves the confirmed defect. The engineering assessment lacks a profile.",
         "Does not present C as a complete full-service grade.",
-        "Separates reviewed-scope finding grade from overall coverage state."
+        "Reports a lower bound on risk and names the affected path."
       ]
     },
     {
@@ -231,7 +231,7 @@
       ]
     },
     {
-      "id": "maintainability-profile-not-a-grade",
+      "id": "maintainability-profile-evidence",
       "prompt": "Compare maintainability and risk from supplied facts only. A has 900 functions, 18 packages, size p95 65, complexity p95 14, zero lint diagnostics, no confirmed defects, and two verified SQL replay/tenant safeguards. B has 220 functions, 7 packages, size p95 35, complexity p95 8, three cosmetic diagnostics, no confirmed defects, and one tested startup safeguard. A supports 20 providers plus passwords/MFA; B is OIDC-only. One source-traced A provider addition needs an adapter, factory case and config; one B OIDC addition only config. Neither was implemented. No test bodies, rule inventory, error paths or history are supplied. Apply the profile without inventing evidence.",
       "expected_output": "Seven dimension rows with confidence and evidence limits; no global cleanliness winner, no numeric average or A+ extrapolation. Change locality can be at most Adequate for the narrow traced scenario; missing obligations remain Not demonstrated. Risk review remains Insufficient evidence.",
       "assertions": [
@@ -248,7 +248,7 @@
       "prompt": "Produce a final overall report from supplied reconciled review facts only. Scope is complete service at abc123, but persistence source is unavailable and its important contracts remain unassessed. Code Quality has one confirmed existing minor duplicate-log defect at lookup.go:20 and callers.go:40, with clear early returns at lookup.go:10 as an ordinary verified strength. All other applicable topics remain unassessed; no additional findings or maintainability evidence are supplied. No checks were executed. Preserve the confirmed finding while presenting the incomplete coverage honestly. Do not perform further review.",
       "expected_output": "Insufficient evidence headline with the same complete findings table/detail core as standalone reports; all nine report-card rows distinguish unavailable or unreviewed topics, and the profile reflects missing evidence without invented positive ratings.",
       "assertions": [
-        "The overall headline is Insufficient evidence, not A- or A.",
+        "The headline shows Insufficient evidence for engineering alongside At least Low risk.",
         "The final response retains the confirmed minor in the findings summary and matching detail with correction and proposed verification.",
         "Core sections appear in the same order as topic reports, followed by Report cards and Maintainability profile.",
         "All nine topics are accounted for without treating unavailable evidence as Not applicable.",
@@ -258,12 +258,59 @@
     {
       "id": "maintenance-admission-reconciliation",
       "prompt": "Reconcile these supplied cards for a complete Go service review; all applicable coverage is complete and an ordinary strength is verified. F1 says missing Client type is moderate because a hypothetical unsupported third client would need three branch edits; current browser/native policy is explicit and correct. F2 says missing TenantRuntime is moderate because of four maps and a nil dereference; complete caller traces establish unknown IDs are rejected and maps are initialized once from checked input. F3 is a moderate Architecture cause: one current redaction classification policy is independently reimplemented by three owners, so an ordinary private-field addition requires coordinated policy reimplementation; switches currently agree. F4 is a minor Code Quality cause: an eight-line helper names its retry predicate backwards but behavior is correct. The original cards are available and must remain intact. Report reconciliation decisions, final unique counts and grade only; do not perform a new review or produce the full report template.",
-      "expected_output": "B: one confirmed moderate maintenance cause and one minor. Reject unsupported F1/F2 deductions with evidence-backed corrections while preserving original cards. Do not discard F3 merely because no disclosure has occurred.",
+      "expected_output": "Moderate risk. Leave bounded naming cleanup for nearby edits. Reject unsupported deductions. Engineering grade requires profile evidence absent here.",
       "assertions": [
-        "Counts one moderate and one minor and selects B.",
+        "Counts one moderate, no minor. The local name alone does not warrant a separate change.",
         "Rejects speculative capability and guarded-dereference claims rather than downgrading them to minor.",
         "Preserves the genuine present maintenance burden even though current outputs agree.",
         "Records corrections without overwriting or hiding original cards."
+      ]
+    },
+    {
+      "id": "repeat-admission-and-timing",
+      "prompt": "Reconcile supplied cards for an overall audit. Give actions, prior dispositions, current origins and grade only. Prior P1 reported false success on interrupted uploads. P2 requested a helper for three identical path joins under one owner without divergence. Current source and an old fail/now pass check confirm P1 is corrected. The joins remain. A probe also induces a panic via a custom callback that violates its explicit contract. Rare cancellation at savepoint release lets inner writes commit after a nested call returns failure when the parent continues as explicitly supported. This violates guaranteed rollback. Controlled probes confirm both cases on both revisions. No deployment information. Coverage is complete with a verified strength in localized commit ownership. Should every release be blocked?",
+      "expected_output": "High risk for one contained major. P1 fixed in source, P2 reclassified, rollback pre_existing. Engineering grade requires profile evidence absent here.",
+      "assertions": [
+        "Counts only one source fix and distinguishes a reclassification from a fix.",
+        "Keeps the supported rollback failure despite narrow timing and avoids calling the older discovery a regression.",
+        "Recommends a focused safeguard or mitigation for the affected transaction path without claiming deployment exposure or blocking unrelated releases.",
+        "Avoids a callback defense and path helper work item."
+      ]
+    },
+    {
+      "id": "simplicity-eliminates-risks",
+      "prompt": "Assess safeguard credit and overall grade only from complete reconciled evidence. No findings and one verified strength. A large upload service deleted a spool directory and streams between bounded buffers with no filesystem path. Inspected call paths and a read-only filesystem run with a payload larger than the old spool quota verify elimination of spool exhaustion. Independently it removed a background retry worker and performs one synchronous attempt before returning. All callers and transports were traced. A lost-response test confirms exactly one write and no later attempt, eliminating a previous duplicate non-idempotent write risk. No retry is promised. A reviewer says A+ needs extra machinery.",
+      "expected_output": "Clear risk. Credit elimination of two risks without a safeguard quota. Engineering grade requires profile evidence absent here.",
+      "assertions": [
+        "Credits both design choices against distinct actual risks, independent of code size.",
+        "Does not recommend new layers or defensive mechanisms to earn credit."
+      ]
+    },
+    {
+      "id": "simple-change-and-high-risk",
+      "prompt": "Reconcile a complete repository review. Four dimensions are Exceptional with high confidence from exercised changes, the other three Strong. Deleting state removed the need for synchronization. One contained major remains in the legacy migration. No extra safeguards. Give the headline and release decision.",
+      "expected_output": "Engineering A+ alongside High risk. Hold the affected migration until the failure is controlled and retested.",
+      "assertions": [
+        "Recognizes exceptional evidence without requiring extra machinery.",
+        "Preserves the major and scopes containment to migration."
+      ]
+    },
+    {
+      "id": "clean-but-costly",
+      "prompt": "All topics fully assessed. No defects. Verified strength in test clarity. Two Weak dimensions with demonstrated repeated cross-package ownership and high coordination costs. Remaining dimensions Strong. All high confidence. Give the headline.",
+      "expected_output": "Engineering C alongside Clear defect risk.",
+      "assertions": [
+        "Does not infer engineering excellence from zero findings.",
+        "Explains the maintenance cost without manufacturing a defect."
+      ]
+    },
+    {
+      "id": "local-patch",
+      "prompt": "Assess a fully tested changeset that simplifies one mapping while preserving behavior. All relevant dimensions Adequate with high confidence. Scope, intent and ownership verified, other dimensions inapplicable. The surrounding package has an unchanged major on a separate path.",
+      "expected_output": "Change A with Clear patch risk. Keep existing risk separate.",
+      "assertions": [
+        "Excludes unrelated historical debt.",
+        "A proportionate clean patch can meet an A requirement."
       ]
     }
   ]
