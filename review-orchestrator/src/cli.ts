@@ -18,17 +18,16 @@ export async function main(args: string[], providers: Record<string, Provider> =
   let status = 0;
   const names = Object.keys(providers);
   const program = new Command("review-orchestrator").description(
-    "Orchestrate code reviews on the Claude, Codex and Antigravity CLIs.",
+    "Orchestrate code reviews through Claude Code, Codex and OpenCode.",
   );
   program
     .command("probe")
-    .description("check each provider CLI under the local sign-in")
+    .description("check each provider under the local sign-in")
     .addOption(new Option("--provider <name...>", "providers to check").choices(names).default(names, "all"))
-    .option("--model <id>", "model to request instead of the CLI's default")
-    .option("--effort <level>", "reasoning effort to request instead of the CLI's default")
+    .option("--model <id>", "model to request instead of the provider's default")
+    .option("--effort <level>", "reasoning effort to request instead of the provider's default")
     .option("--timeout <seconds>", "seconds to wait for each provider", parseFloat, 300)
     .action(async (flags: ProbeFlags) => {
-      // One provider at a time: Google advises against parallel runs on a consumer sign-in.
       for (const name of flags.provider) {
         const report = await probe(providers[name]!, {
           model: flags.model,

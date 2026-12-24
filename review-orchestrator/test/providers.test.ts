@@ -1,4 +1,4 @@
-// Each provider against a stand-in executable that behaves like its CLI.
+// Each provider against a stand-in executable that behaves like its agent.
 
 import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
-import { agy, claude, codex, ProviderError, type Request } from "../src/providers.ts";
+import { claude, codex, opencode, ProviderError, type Request } from "../src/providers.ts";
 
 const SCHEMA = {
   type: "object",
@@ -124,31 +124,66 @@ test("codex reports what it printed when it is not signed in", async () => {
   await assert.rejects(codex(request), /Not logged in/);
 });
 
-test("agy returns the structured answer from default mode", async () => {
+// Serves the two endpoints the provider calls, recording what it was started with and sent.
+function opencodeServer(onPrompt: string): string {
+  return `const http = require("node:http");
+    const record = { config: JSON.parse(process.env.OPENCODE_CONFIG_CONTENT), prompt: null };
+    const server = http.createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        response.setHeader("content-type", "application/json");
+        if (!request.url.includes("/message")) return response.end(JSON.stringify({ id: "ses_1" }));
+        record.prompt = JSON.parse(body);
+        fs.writeFileSync(__filename + ".record", JSON.stringify(record));
+        ${onPrompt}
+      });
+    });
+    server.listen(0, "127.0.0.1", () =>
+      console.log("opencode server listening on http://127.0.0.1:" + server.address().port));`;
+}
+
+test("opencode returns the structured answer from a session that can only read", async () => {
   await install(
-    "agy",
-    `console.log(JSON.stringify({
-      status: "SUCCESS", response: "{}", structured_output: { token: "abc" }, usage: { total_tokens: 11 } }));`,
+    "opencode",
+    opencodeServer(`response.end(JSON.stringify({ info: { structured: { token: "abc" }, tokens: { input: 3 } }, parts: [] }));`),
   );
 
-  const result = await agy(request);
+  const result = await opencode({ ...request, model: "openrouter/vendor/some-model" });
 
   assert.deepEqual(result.output, { token: "abc" });
-  assert.deepEqual(result.usage, { total_tokens: 11 });
-  const args = await argsOf("agy");
-  assert.equal(after(args, "--print"), "find the token");
-  assert.equal(after(args, "--mode"), "default");
-  assert.deepEqual(JSON.parse(after(args, "--json-schema")!), SCHEMA);
+  assert.deepEqual(result.usage, { input: 3 });
+  const record = JSON.parse(await readFile(join(bin, "opencode.record"), "utf8"));
+  assert.deepEqual(record.prompt.model, { providerID: "openrouter", modelID: "vendor/some-model" });
+  assert.equal(record.prompt.variant, "high");
+  assert.deepEqual(record.prompt.format, { type: "json_schema", schema: SCHEMA });
+  assert.deepEqual(record.prompt.parts, [{ type: "text", text: "find the token" }]);
+  assert.equal(record.config.permission["*"], "deny");
+  assert.equal(record.config.permission.edit, undefined);
+  assert.equal(record.config.permission.bash, undefined);
 });
 
-test("agy reports the error of an unsuccessful run", async () => {
+test("opencode reports the error a session ends with", async () => {
   await install(
-    "agy",
-    `console.log(JSON.stringify({ status: "ERROR", error: "unknown model" }));
-    process.exitCode = 1;`,
+    "opencode",
+    opencodeServer(`response.end(JSON.stringify({
+      info: { error: { name: "ProviderAuthError", data: { message: "not connected" } }, tokens: {} }, parts: [] }));`),
   );
 
-  await assert.rejects(agy(request), new ProviderError("unknown model"));
+  await assert.rejects(opencode({ ...request, model: "openai/some-model" }), /ProviderAuthError.*not connected/);
+});
+
+test("opencode rejects a model id without a provider", async () => {
+  await assert.rejects(opencode({ ...request, model: "some-model" }), /provider\/model/);
+});
+
+test("opencode gives up on a session that does not answer in time", async () => {
+  await install("opencode", opencodeServer(""));
+
+  await assert.rejects(
+    opencode({ ...request, model: "openai/some-model", timeoutSeconds: 0.5 }),
+    new ProviderError("opencode gave no answer within 0.5s"),
+  );
 });
 
 test("a CLI that is not installed is named", async () => {
@@ -158,9 +193,12 @@ test("a CLI that is not installed is named", async () => {
 });
 
 test("a CLI that does not answer in time is given up on", async () => {
-  await install("agy", `setTimeout(() => {}, 30_000);`);
+  await install("codex", `setTimeout(() => {}, 30_000);`);
 
-  await assert.rejects(agy({ ...request, timeoutSeconds: 0.2 }), new ProviderError("agy gave no answer within 0.2s"));
+  await assert.rejects(
+    codex({ ...request, timeoutSeconds: 0.2 }),
+    new ProviderError("codex gave no answer within 0.2s"),
+  );
 });
 
 test("output that is not the expected JSON is reported", async () => {

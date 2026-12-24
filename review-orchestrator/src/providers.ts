@@ -1,15 +1,17 @@
 /**
- * Run one read-only task with a schema-constrained answer on a vendor's headless CLI.
+ * Run one read-only task with a schema-constrained answer on a headless coding agent.
  *
- * A subscription sign-in works only through its vendor's own CLI, so every
- * provider is a subprocess call. Each provider is a function named after the
- * executable it runs.
+ * A subscription sign-in works only through an agent that holds it: the
+ * vendor's own CLI, or OpenCode once it is connected to that provider. Each
+ * provider here is a function named after the executable it runs.
  */
 
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { createOpencode } from "@opencode-ai/sdk/v2";
 
 /** The CLI did not produce an answer matching the schema. */
 export class ProviderError extends Error {}
@@ -25,7 +27,7 @@ export interface Request {
   schema: JsonObject;
   /** The directory the agent works in and may read. */
   cwd: string;
-  /** Omit to leave the CLI's own default. */
+  /** Omit to leave the agent's own default. OpenCode ids have the form provider/model. */
   model?: string;
   effort?: string;
   /** Defaults to ten minutes. */
@@ -36,7 +38,7 @@ export interface Result {
   output: JsonObject;
   /** Token counts as the CLI reported them; field names differ by provider. */
   usage: JsonObject;
-  /** The CLI's stdout. */
+  /** The agent's unparsed reply. */
   raw: string;
 }
 
@@ -91,29 +93,53 @@ export async function codex(request: Request): Promise<Result> {
   }
 }
 
-export async function agy(request: Request): Promise<Result> {
-  const run = await execute(
-    "agy",
-    [
-      "--print", request.prompt, "--output-format", "json",
-      // Default mode asks before every edit and command. A headless run
-      // cannot answer, so the CLI denies them and carries on.
-      "--mode", "default",
-      ...modelOptions(request),
-      "--json-schema", JSON.stringify(request.schema),
-    ],
-    request,
-  );
-  const envelope = parseEnvelope(run);
-  const output = envelope.structured_output;
-  if (envelope.status !== "SUCCESS" || !isObject(output)) {
-    const reason = envelope.error ?? envelope.response;
-    throw new ProviderError(reason ? describe(reason) : detail(run));
+export async function opencode(request: Request): Promise<Result> {
+  const seconds = request.timeoutSeconds ?? 600;
+  const [providerID, ...rest] = request.model?.split("/") ?? [];
+  if (request.model && (!providerID || rest.length === 0)) {
+    throw new ProviderError(`opencode model ids have the form provider/model, got ${request.model}`);
   }
-  return { output, usage: objectOrEmpty(envelope.usage), raw: run.stdout };
+  const { client, server } = await createOpencode({
+    port: 0,
+    timeout: 30_000,
+    // A session waits forever on a permission it has to ask for, so everything
+    // except reading and the tool that carries the answer is denied outright.
+    config: { permission: { "*": "deny", read: "allow", glob: "allow", grep: "allow", StructuredOutput: "allow" } },
+  }).catch((error: NodeJS.ErrnoException) => {
+    const reason = error.code === "ENOENT" ? "is not installed or not on PATH" : `could not start: ${error.message}`;
+    throw new ProviderError(`opencode ${reason}`);
+  });
+  try {
+    const signal = AbortSignal.timeout(seconds * 1000);
+    const session = await client.session.create({ directory: request.cwd }, { signal, throwOnError: true });
+    const reply = await client.session.prompt(
+      {
+        sessionID: session.data.id,
+        directory: request.cwd,
+        model: providerID ? { providerID, modelID: rest.join("/") } : undefined,
+        variant: request.effort,
+        format: { type: "json_schema", schema: request.schema },
+        parts: [{ type: "text", text: request.prompt }],
+      },
+      { signal, throwOnError: true },
+    );
+    const { error, structured, tokens } = reply.data.info;
+    if (error || !isObject(structured)) {
+      throw new ProviderError(error ? describe(error) : "opencode returned no structured answer");
+    }
+    return { output: structured, usage: tokens, raw: JSON.stringify(reply.data) };
+  } catch (error) {
+    if (error instanceof ProviderError) throw error;
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new ProviderError(`opencode gave no answer within ${seconds}s`);
+    }
+    throw new ProviderError(error instanceof Error ? error.message : describe(error));
+  } finally {
+    server.close();
+  }
 }
 
-export const PROVIDERS: Record<string, Provider> = { claude, codex, agy };
+export const PROVIDERS: Record<string, Provider> = { claude, codex, opencode };
 
 interface Finished {
   command: string;
