@@ -164,20 +164,18 @@ def assess(ledger, mode, profile=None):
     result = calculate(ledger)
     state = result["overall"]
     counts = result["unique_finding_counts"]
-    missing = state == "Insufficient evidence"
-    result["risk"] = "Not applicable" if state == "Not applicable" else risk_level(counts, missing)
     result["assessed_scope_grade"] = None
-    if missing or state == "Not applicable":
+    if state == "Not applicable":
+        result["risk"] = state
         return result
+    result["risk"] = risk_level(counts, bool(result["coverage_gaps"]))
     if profile is None:
-        # A standalone topic has no repository-wide engineering profile.
-        if not any(counts.values()):
+        if state in ("A", "A+"):
             result["overall"] = "A+" if any(s.get("exceptional") for s in ledger["strengths"]) else "A"
-        return result
-    quality = engineering_grade(profile)
-    if mode == "changeset":
-        quality = change_grade(quality, state if any(counts.values()) else None)
-    result["overall"] = quality
+    elif mode == "code-area":
+        result["overall"] = engineering_grade(profile)
+    elif state != "Insufficient evidence":
+        result["overall"] = change_grade(engineering_grade(profile), state if any(counts.values()) else None)
     return result
 
 

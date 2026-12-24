@@ -10,6 +10,8 @@ A deterministic probe shows what happens under its preconditions. Establish how 
 
 ## Decide whether to recommend work
 
+Severity follows the demonstrated consequence. An important supported-contract failure is normally major even with a one-line fix. Keep unproven claims ungraded instead of treating uncertainty as minor.
+
 An empty findings list is a valid outcome. Evidence of coverage matters more than finding volume. Would a maintainer reasonably make this change for its own benefit if there were no grade? Compare leaving the code alone with the smallest response that preserves the contract. Include costs to callers, implementation, tests and future changes. Reject fixes that make the system harder to maintain without a commensurate benefit. Reuse an existing mechanism before adding configuration, abstractions or test infrastructure.
 
 - **Count** a real failure, material verification gap or concrete maintenance burden worth fixing. State who pays the cost, under what conditions and what the correction buys. When a serious defect needs a costly fix, retain the finding and describe containment or tradeoffs.

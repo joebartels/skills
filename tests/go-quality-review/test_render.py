@@ -161,11 +161,39 @@ class RenderTests(unittest.TestCase):
                       text.replace("- **F1** Hold", "- Hold")):
             self.assertTrue(VALIDATOR.check_report(wrong, CONTRACT))
         data["topics"][0]["coverage"][0]["status"] = "partial"
-        self.assertIn("Insufficient evidence · **Defect risk** — At least High", self.render(data))
+        partial = self.render(data)
+        self.assertIn("**Engineering grade** — B · **Defect risk** — At least High", partial)
+        self.assertTrue(VALIDATOR.check_report(partial.replace("At least High", "High"), CONTRACT))
         data["findings"] = []
         partial = self.render(data)
         self.assertIn("**Defect risk** — Unassessed", partial)
         self.assertTrue(VALIDATOR.check_report(partial.replace("Unassessed", "Clear"), CONTRACT))
+
+    def test_title_carries_critical_risk_even_for_strong_engineering(self):
+        data = modern_record()
+        for row in data["maintainability"]["rows"]:
+            row["rating"] = "Strong"
+        data["findings"] = [finding(severity="critical")]
+        data["findings"][0]["assessments"][0]["reach"] = "All tenant records exposed."
+        data["findings"][0]["release"] = "Hold login until isolation is verified."
+        text = self.render(data)
+        title = text.splitlines()[0]
+        self.assertIn("**Engineering grade** — A · **Defect risk** — Critical", title)
+        self.assertTrue(VALIDATOR.check_report(text.replace(title, "# Go Quality Report — A"), CONTRACT))
+
+    def test_risk_uses_defect_coverage_independently_of_grade_evidence(self):
+        data = modern_record()
+        data["strengths"] = data["findings"] = []
+        self.assertIn("B · **Defect risk** — Clear", self.render(data))
+        self.assertIn("Insufficient evidence · **Defect risk** — Clear", self.render(data, "--topic", CQ))
+        data["maintainability"]["rows"][0]["confidence"] = "Low"
+        self.assertIn("Insufficient evidence · **Defect risk** — Clear", self.render(data))
+        data["maintainability"]["rows"][0]["confidence"] = "High"
+        data["decisions"] = [{"id": "D1", "title": "Missing caller", "disposition": "unresolved",
+                              "topics": [CQ], "reason": "Caller contract unavailable.", "evidence": evidence()}]
+        self.assertIn("B · **Defect risk** — Unassessed", self.render(data))
+        data["mode"] = "changeset"
+        self.assertIn("Insufficient evidence · **Defect risk** — Unassessed", self.render(data))
 
     def test_excellence_without_safeguard_quota_and_weakness_without_defects(self):
         data = modern_record()
@@ -213,10 +241,22 @@ class RenderTests(unittest.TestCase):
         rec["trend"]["status"] = "Reassessed"
         self.assertIn("Clarity Adequate → Strong", self.compare(data, prior, rec).stdout)
 
+    def test_trend_cannot_reverse_all_observed_changes(self):
+        prior, data = modern_record(), modern_record()
+        prior["findings"] = data["findings"] = []
+        rec = {"prior": [], "current": [], "trend": {"status": "Improved", "evidence": "Fewer edits."}}
+        self.assertEqual(self.compare(data, prior, rec).returncode, 0)  # Within a rating.
+        for row in data["maintainability"]["rows"]:
+            row["rating"] = "Weak"
+        self.assertNotEqual(self.compare(data, prior, rec).returncode, 0)
+        rec["trend"]["status"] = "Declined"
+        self.assertNotEqual(self.compare(prior, data, rec).returncode, 0)
+        self.assertEqual(self.compare(data, prior, rec).returncode, 0)
+
     def test_documented_record_example_runs(self):
         guide = (SCRIPTS.parent / "references/review-record.md").read_text()
         data = json.loads(re.search(r"```json\n(.*?)\n```", guide, re.S)[1])
-        self.assertIn("— A-\n", self.render(data))
+        self.assertIn("**Topic grade** — A- · **Defect risk** — Low", self.render(data))
 
     def test_successful_file_output_matches_stdout(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -12,7 +12,7 @@ Follow [review-record.md](review-record.md). Worker records and overall synthesi
 
 The standard report contains, in order:
 
-1. Grade paired with defect risk and scoped release decisions, then verified progress when comparable. Include Scope, Coverage, Rationale and computed Finding counts. Incomplete reports retain known risks without claiming clearance.
+1. Put both values in the title, for example `# Go Quality Report · **Engineering grade** — A · **Defect risk** — Critical`. Use Change or Topic for the other grade types. Follow with scoped release decisions and verified progress when comparable. Prefix incomplete coverage with `Coverage: Incomplete — `. Include Scope, Coverage, Rationale and computed Finding counts. Incomplete reports retain known risks without claiming clearance.
 2. **Findings summary:** ID, Severity, Topic, Finding / consequence, Evidence, Correction. Every counted cause appears once, ordered by severity then numeric ID.
 3. **Finding details:** one matching ID/title with Severity, Topic, Status, Trigger, Evidence, Consequence, Correction and Verification. Verification is proposed; actual execution is recorded separately. Include analysis and source provenance.
 4. **Strengths:** verified choices and evidence, plus independently supported safeguards.

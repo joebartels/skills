@@ -118,18 +118,17 @@ def render(data, topic=None, comparison=None):
     scoped_topics = [t for t in data["topics"] if topic == "overall" or t["id"] == topic]
     rationale = data["rationale"] if topic == "overall" else scoped_topics[0]["rationale"]
     title = "Go Quality Report" if topic == "overall" else TOPICS[topic]
-    lines = [f"# {title} — {grade['overall']}"]
     modern = data["version"] == 2
     if modern:
         label = "Topic" if topic != "overall" else "Change" if data["mode"] == "changeset" else "Engineering"
-        lines += ["", f"**{label} grade** — {grade['overall']} · **Defect risk** — {grade['risk']}", ""]
-        if grade["overall"] == "Insufficient evidence" and not grade["coverage_gaps"] and topic == "overall":
-            lines += ["Insufficient evidence for the engineering assessment. See profile and strengths.", ""]
+        lines = [f"# {title} · **{label} grade** — {grade['overall']} · **Defect risk** — {grade['risk']}", ""]
         for f in data["findings"]:
             if assessments(f, topic) and "release" in f:
                 lines += [f"- **{f['id']}** {inline(f['release'])}"]
         if lines[-1]:
             lines.append("")
+    else:
+        lines = [f"# {title} — {grade['overall']}"]
     if comparison is not None:
         prior, reconciliation = comparison
         prior_rows, current_rows = comparison_rows(prior, data, reconciliation)
@@ -138,10 +137,13 @@ def render(data, topic=None, comparison=None):
         lines += [*progress_summary(reconciliation, data["findings"]), ""]
         if modern:
             lines += [*trend_summary(prior, data, reconciliation), ""]
+    coverage = inline("; ".join(f"{c['id']}: {c['status']} — {c['reason']}" for c in ledger["coverage"]))
+    if modern and grade["coverage_gaps"]:
+        coverage = "Incomplete — " + coverage
     lines += ["Scope: " + inline(data["mode"] + "; " + data["scope"]),
-             "Coverage: " + inline("; ".join(f"{c['id']}: {c['status']} — {c['reason']}" for c in ledger["coverage"])),
+             "Coverage: " + coverage,
              "Rationale: " + inline(rationale)]
-    if ledger["findings"] or grade["overall"] not in ("Not applicable", "Insufficient evidence"):
+    if ledger["findings"] or (not grade["coverage_gaps"] and grade["overall"] not in ("Not applicable", "Insufficient evidence")):
         lines.append("Finding counts: " + ", ".join(f"{s}={grade['unique_finding_counts'][s]}" for s in SEVERITIES))
     if grade["assessed_scope_grade"]:
         lines.append("Assessed-scope defect grade: " + grade["assessed_scope_grade"] + " (reviewed areas only)")

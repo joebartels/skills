@@ -417,24 +417,17 @@ def possible_report_grades(counts):
     return {"A", "A+"}
 
 
-def check_grading_v2(preamble, sections, grade, umbrella, observed, errors):
+def check_grading_v2(header, preamble, sections, umbrella, observed, incomplete, errors):
     """Recompute the headline from rendered profile evidence and finding counts."""
-    match = re.search(r"^\*\*(Engineering|Change|Topic) grade\*\* — (.+?) · \*\*Defect risk\*\* — (.+)$", preamble, re.M)
-    if not match or match[2] != grade or (match[1] == "Topic") == umbrella:
-        errors.append("missing or inconsistent grade and risk pair")
-        return
-    kind, _, risk = match.groups()
-    incomplete = grade == "Insufficient evidence"
-    choices = {grading["risk_level"](observed, incomplete)}
-    if grade == "Not applicable":
-        choices = {grade}
-    elif incomplete and umbrella and "Insufficient evidence for the engineering assessment." in preamble:
-        # A missing profile can coexist with complete defect coverage.
-        choices.add(grading["risk_level"](observed))
-    if umbrella and (kind == "Change") != ("Scope: changeset;" in preamble):
+    _, kind, grade, risk = header.groups()
+    expected_kind = "Change" if re.search(r"^Scope: changeset;", preamble, re.M) else "Engineering"
+    if kind != (expected_kind if umbrella else "Topic"):
         errors.append("grade type conflicts with review scope")
-    if risk not in choices:
-        errors.append("risk conflicts with confirmed severities")
+    expected_risk = "Not applicable" if grade == "Not applicable" else grading["risk_level"](observed, incomplete)
+    if risk != expected_risk:
+        errors.append("risk conflicts with coverage or confirmed severities")
+    if incomplete and kind != "Engineering" and grade != "Insufficient evidence":
+        errors.append("incomplete coverage cannot support a topic or change grade")
     if not umbrella or grade in REPORT_STATES:
         return
     body = sections.get("Maintainability profile", "")
@@ -465,10 +458,16 @@ def check_report(text, contract, expected_topic=None):
     """Check presentation and internal consistency, never factual evidence truth."""
     errors = []
     known_topics = set(contract["topics"].values())
-    header = re.match(r"\A\s*# ([^\n]+) — ([^\n]+)\n", text)
-    title, grade = (header[1].strip(), header[2].strip()) if header else ("", "")
+    modern = re.match(r"\A\s*# ([^\n]+?) · \*\*(Engineering|Change|Topic) grade\*\* — "
+                      r"([^\n]+?) · \*\*Defect risk\*\* — ([^\n]+)\n", text)
+    if modern:
+        title, grade = modern[1], modern[3]
+    else:
+        header = re.match(r"\A\s*# ([^\n]+) — ([^\n]+)\n", text)
+        title, grade = (header[1].strip(), header[2].strip()) if header else ("", "")
+        if re.search(r"^\*\*(Engineering|Change|Topic) grade\*\*", text, re.M):
+            errors.append("grade and risk must appear together in the title")
     umbrella = title == "Go Quality Report"
-    modern = "**Defect risk**" in text or " grade** — " in text
     grades = REPORT_GRADES | ({"D"} if umbrella and modern else set())
     if title not in known_topics | {"Go Quality Report"} or grade not in grades | REPORT_STATES:
         errors.append("invalid topic or grade heading")
@@ -549,7 +548,8 @@ def check_report(text, contract, expected_topic=None):
 
     tally_lines = re.findall(r"^Finding counts:.*$", preamble, re.M)
     tally = re.search(r"^Finding counts: critical=(\d+), major=(\d+), moderate=(\d+), minor=(\d+)[ \t]*$", preamble, re.M)
-    if grade in grades and not tally:
+    incomplete = bool(modern and re.search(r"^Coverage: Incomplete — ", preamble, re.M))
+    if (grade in grades and not incomplete or modern and summary) and not tally:
         errors.append("missing or invalid severity counts")
     if len(tally_lines) > 1 or (tally_lines and not tally):
         errors.append("invalid or repeated severity counts")
@@ -563,7 +563,7 @@ def check_report(text, contract, expected_topic=None):
         if grade == "Insufficient evidence" and not sum(counts.values()):
             errors.append("Insufficient evidence must not imply a clean assessment with zero counts")
     if modern:
-        check_grading_v2(preamble, sections, grade, umbrella, observed, errors)
+        check_grading_v2(modern, preamble, sections, umbrella, observed, incomplete, errors)
         for fid, (severity, _) in summary_by_id.items():
             if severity in ("critical", "major") and not re.search(rf"^- \*\*{fid}\*\* \S", preamble, re.M):
                 errors.append(f"{fid}: missing release decision")

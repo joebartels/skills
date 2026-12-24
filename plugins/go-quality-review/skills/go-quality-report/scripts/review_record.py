@@ -265,6 +265,11 @@ def comparison_rows(prior, current, reconciliation):
                 raise ValueError("a trend requires matching applicable dimensions")
             if trend["status"] == "Stable" and before != after:
                 raise ValueError("changed ratings require a trend explanation or reassessment")
+            scale = ("Weak", "Adequate", "Strong", "Exceptional")
+            deltas = [scale.index(after[name]) - scale.index(before[name]) for name in before]
+            if (trend["status"] == "Improved" and max(deltas) <= 0 and min(deltas) < 0 or
+                    trend["status"] == "Declined" and min(deltas) >= 0 and max(deltas) > 0):
+                raise ValueError("trend contradicts the direction of the rating changes")
 
     def side(name, findings, classification, allowed, links):
         entries = {}
