@@ -65,7 +65,7 @@ python3 -m unittest discover -s tests -p 'test*.py'
 python3 -m unittest discover -s tests/go-quality-build -p 'test_*.py'
 python3 tests/go-quality-review/test_layout.py
 python3 tests/go-quality-review/go-quality-report/evals/test_grade.py
-(cd review-orchestrator && python3 -m unittest discover -s tests)
+(cd review-orchestrator && npm ci && npm run check && npm test)
 claude plugin validate ./plugins/go-quality-review
 claude plugin validate ./plugins/go-quality-build
 claude plugin validate .
