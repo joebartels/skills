@@ -93,6 +93,31 @@ export async function codex(request: Request): Promise<Result> {
   }
 }
 
+export async function gemini(request: Request): Promise<Result> {
+  if (request.effort) throw new ProviderError("gemini has no reasoning effort option");
+  const run = await execute(
+    "gemini",
+    [
+      "--output-format", "json",
+      // A headless run refuses an untrusted folder. In default approval mode it
+      // offers the model no tool that needs approval, which leaves only reading.
+      "--skip-trust", "--approval-mode", "default",
+      ...modelOptions(request),
+      // The CLI cannot enforce a schema, so the schema travels in the prompt.
+      "--prompt",
+      `${request.prompt}\n\nAnswer with only a JSON object matching this JSON Schema:\n${JSON.stringify(request.schema)}`,
+    ],
+    request,
+  );
+  const envelope = parseEnvelope(run);
+  const response = nonEmptyText(envelope.response) ?? "";
+  const output = parseJson(response.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  if (!isObject(output)) {
+    throw new ProviderError(`gemini did not answer with a JSON object: ${response.slice(0, 200) || detail(run)}`);
+  }
+  return { output, usage: objectOrEmpty(objectOrEmpty(envelope.stats).models), raw: run.stdout };
+}
+
 export async function opencode(request: Request): Promise<Result> {
   const seconds = request.timeoutSeconds ?? 600;
   const [providerID, ...rest] = request.model?.split("/") ?? [];
@@ -139,7 +164,7 @@ export async function opencode(request: Request): Promise<Result> {
   }
 }
 
-export const PROVIDERS: Record<string, Provider> = { claude, codex, opencode };
+export const PROVIDERS: Record<string, Provider> = { claude, codex, gemini, opencode };
 
 interface Finished {
   command: string;

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
-import { claude, codex, opencode, ProviderError, type Request } from "../src/providers.ts";
+import { claude, codex, gemini, opencode, ProviderError, type Request } from "../src/providers.ts";
 
 const SCHEMA = {
   type: "object",
@@ -122,6 +122,48 @@ test("codex reports what it printed when it is not signed in", async () => {
   );
 
   await assert.rejects(codex(request), /Not logged in/);
+});
+
+test("gemini returns the JSON object it was asked for in the prompt", async () => {
+  await install(
+    "gemini",
+    `console.log(JSON.stringify({
+      response: "\`\`\`json\\n{\\"token\\": \\"abc\\"}\\n\`\`\`",
+      stats: { models: { "some-model": { tokens: { total: 30 } } } } }));`,
+  );
+
+  const result = await gemini({ ...request, effort: undefined });
+
+  assert.deepEqual(result.output, { token: "abc" });
+  assert.deepEqual(result.usage, { "some-model": { tokens: { total: 30 } } });
+  const args = await argsOf("gemini");
+  assert.ok(args.includes("--skip-trust"));
+  assert.equal(after(args, "--approval-mode"), "default");
+  assert.equal(after(args, "--model"), "some-model");
+  const prompt = after(args, "--prompt")!;
+  assert.ok(prompt.startsWith("find the token"));
+  assert.ok(prompt.endsWith(JSON.stringify(SCHEMA)));
+});
+
+test("gemini reports the error it prints for a failed run", async () => {
+  // Shape observed from Gemini CLI 0.74.1 with no usable sign-in.
+  await install(
+    "gemini",
+    `console.error(JSON.stringify({ error: { type: "Error", message: "Invalid auth method selected.", code: 41 } }));
+    process.exitCode = 41;`,
+  );
+
+  await assert.rejects(gemini({ ...request, effort: undefined }), /Invalid auth method selected/);
+});
+
+test("gemini reports an answer that is not a JSON object", async () => {
+  await install("gemini", `console.log(JSON.stringify({ response: "The token is abc." }));`);
+
+  await assert.rejects(gemini({ ...request, effort: undefined }), /did not answer with a JSON object: The token is abc/);
+});
+
+test("gemini refuses an effort level it cannot apply", async () => {
+  await assert.rejects(gemini(request), new ProviderError("gemini has no reasoning effort option"));
 });
 
 // Serves the two endpoints the provider calls, recording what it was started with and sent.

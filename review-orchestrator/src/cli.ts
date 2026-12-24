@@ -18,7 +18,7 @@ export async function main(args: string[], providers: Record<string, Provider> =
   let status = 0;
   const names = Object.keys(providers);
   const program = new Command("review-orchestrator").description(
-    "Orchestrate code reviews through Claude Code, Codex and OpenCode.",
+    "Orchestrate code reviews through Claude Code, Codex, Gemini CLI and OpenCode.",
   );
   program
     .command("probe")
