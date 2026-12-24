@@ -120,5 +120,66 @@ def main():
     print(json.dumps(result, indent=2))
 
 
-if __name__ == '__main__':
+RISK = {"critical": "Critical", "major": "High", "moderate": "Moderate", "minor": "Low"}
+ENGINEERING = ("F", "D", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+")
+
+
+def engineering_grade(profile):
+    """Grade comparable evidence, independently of finding volume or safeguards."""
+    active = [r for r in profile["rows"] if r["rating"] != "Not applicable"]
+    if not active or any(r["rating"] == "Not demonstrated" or r["confidence"] == "Low" for r in active):
+        return "Insufficient evidence"
+    counts = Counter(r["rating"] for r in active)
+    if counts["Weak"]:
+        impact = profile.get("impact", "local")
+        return {"fundamental": "F", "widespread": "D", "systemic": "C",
+                "local": "C" if counts["Weak"] > 1 else "B-"}[impact]
+    n = len(active)
+    strong = counts["Strong"] + counts["Exceptional"]
+    if strong == n and 7 * counts["Exceptional"] >= 4 * n:
+        return "A+"
+    for threshold, grade in ((5, "A"), (4, "A-"), (3, "B+")):
+        if 7 * strong >= threshold * n:
+            return grade
+    return "B"
+
+
+def risk_level(counts, incomplete=False):
+    peak = next((name for key, name in RISK.items() if counts[key]), None)
+    if incomplete:
+        return f"At least {peak}" if peak else "Unassessed"
+    return peak or "Clear"
+
+
+def change_grade(quality, defect_cap=None):
+    if quality == "Insufficient evidence":
+        return quality
+    if quality in ("B", "B+", "A-"):
+        quality = "A"
+    return min((quality, defect_cap), key=ENGINEERING.index) if defect_cap else quality
+
+
+def assess(ledger, mode, profile=None):
+    """Version 2. Keep the historical calculator intact for version 1 inputs."""
+    result = calculate(ledger)
+    state = result["overall"]
+    counts = result["unique_finding_counts"]
+    missing = state == "Insufficient evidence"
+    result["risk"] = "Not applicable" if state == "Not applicable" else risk_level(counts, missing)
+    result["assessed_scope_grade"] = None
+    if missing or state == "Not applicable":
+        return result
+    if profile is None:
+        # A standalone topic has no repository-wide engineering profile.
+        if not any(counts.values()):
+            result["overall"] = "A+" if any(s.get("exceptional") for s in ledger["strengths"]) else "A"
+        return result
+    quality = engineering_grade(profile)
+    if mode == "changeset":
+        quality = change_grade(quality, state if any(counts.values()) else None)
+    result["overall"] = quality
+    return result
+
+
+if __name__ == "__main__":
     main()

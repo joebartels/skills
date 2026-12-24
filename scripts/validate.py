@@ -11,6 +11,7 @@ from contextlib import contextmanager
 import json
 import re
 import subprocess
+import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -354,6 +355,8 @@ def validate_build_evals(root: Path) -> tuple[list[str], int]:
     return errors, case_count
 
 
+grading = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                              "plugins/go-quality-review/skills/go-quality-report/scripts/grade.py"))
 REPORT_GRADES = {"F", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"}
 REPORT_STATES = {"Not applicable", "Insufficient evidence"}
 REPORT_SEVERITIES = ("critical", "major", "moderate", "minor")
@@ -410,8 +413,52 @@ def possible_report_grades(counts):
         return {"B+"}
     if minor == 1:
         return {"A-"}
-    # Independent, verified safeguards still need semantic review.
+    # Exceptional evidence still needs semantic review.
     return {"A", "A+"}
+
+
+def check_grading_v2(preamble, sections, grade, umbrella, observed, errors):
+    """Recompute the headline from rendered profile evidence and finding counts."""
+    match = re.search(r"^\*\*(Engineering|Change|Topic) grade\*\* — (.+?) · \*\*Defect risk\*\* — (.+)$", preamble, re.M)
+    if not match or match[2] != grade or (match[1] == "Topic") == umbrella:
+        errors.append("missing or inconsistent grade and risk pair")
+        return
+    kind, _, risk = match.groups()
+    incomplete = grade == "Insufficient evidence"
+    choices = {grading["risk_level"](observed, incomplete)}
+    if grade == "Not applicable":
+        choices = {grade}
+    elif incomplete and umbrella and "Insufficient evidence for the engineering assessment." in preamble:
+        # A missing profile can coexist with complete defect coverage.
+        choices.add(grading["risk_level"](observed))
+    if umbrella and (kind == "Change") != ("Scope: changeset;" in preamble):
+        errors.append("grade type conflicts with review scope")
+    if risk not in choices:
+        errors.append("risk conflicts with confirmed severities")
+    if not umbrella or grade in REPORT_STATES:
+        return
+    body = sections.get("Maintainability profile", "")
+    columns = ("Dimension", "Rating", "Confidence", "Evidence / counterevidence", "Scope / next validation")
+    rows = report_table(body, columns, errors, "Maintainability profile")
+    profile = [{"rating": r[1], "confidence": r[2]} for r in rows]
+    if len(rows) != 7 or len({r[0] for r in rows}) != 7 or any(
+            r[1] not in {"Weak", "Adequate", "Strong", "Exceptional", "Not applicable"} or
+            (r[1] != "Not applicable" and r[2] not in {"High", "Medium"}) or
+            (r[1] == "Exceptional" and r[2] != "High") for r in rows):
+        errors.append("invalid or incomplete engineering profile")
+        return
+    impact = re.search(r"^Weakness impact: (.+)$", body, re.M)
+    reach = impact[1] if impact else "local"
+    if reach not in {"local", "systemic", "widespread", "fundamental"}:
+        errors.append("invalid weakness impact")
+        return
+    quality = grading["engineering_grade"]({"rows": profile, "impact": reach})
+    allowed = {quality}
+    if kind == "Change":
+        caps = possible_report_grades(observed) if sum(observed.values()) else {None}
+        allowed = {grading["change_grade"](quality, cap) for cap in caps}
+    if grade not in allowed:
+        errors.append("grade conflicts with engineering evidence")
 
 
 def check_report(text, contract, expected_topic=None):
@@ -421,7 +468,9 @@ def check_report(text, contract, expected_topic=None):
     header = re.match(r"\A\s*# ([^\n]+) — ([^\n]+)\n", text)
     title, grade = (header[1].strip(), header[2].strip()) if header else ("", "")
     umbrella = title == "Go Quality Report"
-    if title not in known_topics | {"Go Quality Report"} or grade not in REPORT_GRADES | REPORT_STATES:
+    modern = "**Defect risk**" in text or " grade** — " in text
+    grades = REPORT_GRADES | ({"D"} if umbrella and modern else set())
+    if title not in known_topics | {"Go Quality Report"} or grade not in grades | REPORT_STATES:
         errors.append("invalid topic or grade heading")
     if expected_topic is not None and title != expected_topic:
         errors.append(f"expected topic heading {expected_topic}")
@@ -500,7 +549,7 @@ def check_report(text, contract, expected_topic=None):
 
     tally_lines = re.findall(r"^Finding counts:.*$", preamble, re.M)
     tally = re.search(r"^Finding counts: critical=(\d+), major=(\d+), moderate=(\d+), minor=(\d+)[ \t]*$", preamble, re.M)
-    if grade in REPORT_GRADES and not tally:
+    if grade in grades and not tally:
         errors.append("missing or invalid severity counts")
     if len(tally_lines) > 1 or (tally_lines and not tally):
         errors.append("invalid or repeated severity counts")
@@ -509,10 +558,15 @@ def check_report(text, contract, expected_topic=None):
         counts = Counter(dict(zip(REPORT_SEVERITIES, map(int, tally.groups()))))
         if observed != counts:
             errors.append("finding severities do not match counts")
-        if grade in REPORT_GRADES and grade not in possible_report_grades(counts):
+        if grade in grades and not (modern and umbrella) and grade not in possible_report_grades(counts):
             errors.append(f"grade {grade} conflicts with counts")
         if grade == "Insufficient evidence" and not sum(counts.values()):
             errors.append("Insufficient evidence must not imply a clean assessment with zero counts")
+    if modern:
+        check_grading_v2(preamble, sections, grade, umbrella, observed, errors)
+        for fid, (severity, _) in summary_by_id.items():
+            if severity in ("critical", "major") and not re.search(rf"^- \*\*{fid}\*\* \S", preamble, re.M):
+                errors.append(f"{fid}: missing release decision")
     if grade == "Not applicable" and (tally_lines or summary or details):
         errors.append("Not applicable must not contain findings or counts")
     assessed_lines = re.findall(r"^Assessed-scope defect grade:[ \t]*(.*)$", preamble, re.M)

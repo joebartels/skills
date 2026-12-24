@@ -66,6 +66,14 @@ def overall():
     return data
 
 
+def modern_record():
+    data = overall()
+    data["version"] = 2
+    for row in data["maintainability"]["rows"]:
+        row.update(rating="Adequate", confidence="High", evidence="Observed during a cookie rotation.")
+    return data
+
+
 class RenderTests(unittest.TestCase):
     def run_cli(self, data, *args, script=None):
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,6 +148,70 @@ class RenderTests(unittest.TestCase):
             text = self.render(data)
             self.assertIn("— " + expected + "\n", text)
             self.assertIn("Distinct affected workflows traced.", text)
+
+    def test_engineering_risk_and_release_are_checked_independently(self):
+        data = modern_record()
+        data["findings"] = [finding(severity="major")]
+        self.assertNotEqual(self.run_cli(data).returncode, 0)
+        data["findings"][0]["release"] = "Hold login until cookie rotation is verified."
+        text = self.render(data)
+        self.assertIn("**Engineering grade** — B · **Defect risk** — High", text)
+        self.assertIn("Hold login", text.split("## Findings summary")[0])
+        for wrong in (text.replace("— B", "— A"), text.replace("— High", "— Low"),
+                      text.replace("- **F1** Hold", "- Hold")):
+            self.assertTrue(VALIDATOR.check_report(wrong, CONTRACT))
+        data["topics"][0]["coverage"][0]["status"] = "partial"
+        self.assertIn("Insufficient evidence · **Defect risk** — At least High", self.render(data))
+        data["findings"] = []
+        partial = self.render(data)
+        self.assertIn("**Defect risk** — Unassessed", partial)
+        self.assertTrue(VALIDATOR.check_report(partial.replace("Unassessed", "Clear"), CONTRACT))
+
+    def test_excellence_without_safeguard_quota_and_weakness_without_defects(self):
+        data = modern_record()
+        data["findings"] = []
+        for i, row in enumerate(data["maintainability"]["rows"]):
+            row["rating"] = "Exceptional" if i < 4 else "Strong"
+        self.assertIn("A+ · **Defect risk** — Clear", self.render(data))
+        self.assertIn("**Topic grade** — A ·", self.render(data, "--topic", CQ))
+        data["strengths"][0]["exceptional"] = True
+        self.assertIn("**Topic grade** — A+ ·", self.render(data, "--topic", CQ))
+        first = data["maintainability"]["rows"][0]
+        first["confidence"] = "Medium"
+        self.assertNotEqual(self.run_cli(data).returncode, 0)
+        first.update(confidence="High", rating="Weak")
+        for impact, expected in [("local", "B-"), ("systemic", "C"), ("widespread", "D"), ("fundamental", "F")]:
+            data["maintainability"]["impact"] = impact
+            self.assertIn(f"{expected} · **Defect risk** — Clear", self.render(data))
+
+    def test_change_does_not_inherit_unchanged_debt(self):
+        data = modern_record()
+        data["mode"] = "changeset"
+        self.assertNotEqual(self.run_cli(data).returncode, 0)
+        data["findings"][0]["status"] = "introduced"
+        self.assertIn("**Change grade** — A- ·", self.render(data))
+        data["findings"] = []
+        self.assertIn("**Change grade** — A ·", self.render(data))
+
+    def test_regression_and_trend_need_separate_evidence(self):
+        prior, data = modern_record(), modern_record()
+        prior["findings"] = []
+        row = {"id": "F1", "prior_ids": [], "origin": "new_feature", "evidence": "New route only."}
+        rec = {"prior": [], "current": [row], "trend": {"status": "Stable", "evidence": "Same edit paths."}}
+        result = self.compare(data, prior, rec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Unclassified for regression: 1", result.stdout)
+        for regression in (False, True):
+            row["regression"] = regression
+            self.assertIn(f"Confirmed regressions** — {int(regression)}. Unclassified for regression: 0",
+                          self.compare(data, prior, rec).stdout)
+        row["origin"] = "pre_existing"
+        self.assertNotEqual(self.compare(data, prior, rec).returncode, 0)
+        del row["regression"]
+        data["maintainability"]["rows"][0]["rating"] = "Strong"
+        self.assertNotEqual(self.compare(data, prior, rec).returncode, 0)
+        rec["trend"]["status"] = "Reassessed"
+        self.assertIn("Clarity Adequate → Strong", self.compare(data, prior, rec).stdout)
 
     def test_documented_record_example_runs(self):
         guide = (SCRIPTS.parent / "references/review-record.md").read_text()
@@ -270,7 +342,7 @@ class RenderTests(unittest.TestCase):
         prior["scope"] = "transport before refactor"
         data = overall()
         data["findings"] = []
-        for disposition in ("fixed_in_source", "still_open", "superseded", "unverified"):
+        for disposition in ("fixed_in_source", "still_open", "reclassified", "superseded", "unverified"):
             with self.subTest(disposition=disposition):
                 rec = {"prior": [{"id": "F1", "disposition": disposition, "current_ids": [], "evidence": "See transport trace."}],
                        "current": []}
@@ -297,9 +369,13 @@ class RenderTests(unittest.TestCase):
                 headline = result.stdout.split("Scope:")[0]
                 if origin == "unknown":
                     self.assertIn("1 of unknown origin", headline)
-                    self.assertNotIn("newly reported", headline)
+                    self.assertNotIn("introduced", headline)
+                elif origin == "pre_existing":
+                    self.assertIn("1 newly identified in older code (1 minor)", headline)
+                    self.assertNotIn("introduced", headline)
                 else:
-                    self.assertIn("1 newly reported (1 minor)", headline)
+                    self.assertIn("1 introduced by", headline)
+                    self.assertNotIn("older code", headline)
 
     def test_fix_can_have_multiple_consequences(self):
         data = overall()
@@ -314,11 +390,11 @@ class RenderTests(unittest.TestCase):
         self.assertIn("| fixed in source | F1, F2 |", result.stdout)
         headline = result.stdout.split("Scope:")[0]
         self.assertIn("1 of 1 prior finding fixed (1 in source)", headline)
-        self.assertIn("2 newly reported (2 minor). Origins include 2 from fixes.", headline)
+        self.assertIn("2 introduced by fixes (2 minor).", headline)
 
     def test_progress_counts_each_side_once_and_keeps_unknowns_separate(self):
         data = overall()
-        data["findings"] += [finding("F2", "moderate"), finding("F3")]
+        data["findings"] += [finding("F2", "moderate"), finding("F3"), finding("F4", "major")]
         prior = {"scope": "earlier deployment", "findings": [
             {"id": name, "title": "Earlier " + name} for name in ("P1", "P2", "P3", "P4", "P5")]}
         rec = {"prior": [
@@ -329,12 +405,14 @@ class RenderTests(unittest.TestCase):
             "current": [
                 {"id": "F1", "origin": "carried_forward", "prior_ids": ["P1", "P2"], "evidence": "Same correction."},
                 {"id": "F2", "origin": "pre_existing", "prior_ids": [], "evidence": "Present at earlier revision."},
-                {"id": "F3", "origin": "unknown", "prior_ids": [], "evidence": "No matching historical trace."}]}
+                {"id": "F3", "origin": "unknown", "prior_ids": [], "evidence": "No matching historical trace."},
+                {"id": "F4", "origin": "other_change", "prior_ids": [], "evidence": "Broke at rev xyz."}]}
         result = self.compare(data, prior, rec)
         self.assertEqual(result.returncode, 0, result.stderr)
         headline = result.stdout.split("Scope:")[0]
         self.assertIn("1 of 5 prior findings fixed (1 in source). 2 still open, 1 superseded, 1 unverified.", headline)
-        self.assertIn("1 carried forward. 1 newly reported (1 moderate). Origins include 1 pre-existing. "
+        self.assertIn("1 carried forward. 1 introduced by other changes (1 major). "
+                      "1 newly identified in older code (1 moderate). "
                       "1 of unknown origin.", headline)
 
     def test_linked_classifications_must_describe_the_same_relationship(self):
@@ -343,6 +421,7 @@ class RenderTests(unittest.TestCase):
             ("fixed_in_source", "carried_forward", False),
             ("shipped", "carried_forward", False),
             ("superseded", "carried_forward", False),
+            ("reclassified", "carried_forward", False),
             ("unverified", "carried_forward", False),
             ("still_open", "fix_consequence", True),
             ("still_open", "new_feature", False),

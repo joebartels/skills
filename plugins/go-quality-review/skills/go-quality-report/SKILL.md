@@ -2,18 +2,18 @@
 name: go-quality-report
 description: Orchestrate a comprehensive graded Go quality review of a changeset, codebase, package, or supplied code. Use when the user wants an overall report across relevant Go quality topics, delegated report cards, a repeat audit, a maintainability comparison, or a pre-merge quality assessment; use a single topic skill for a specifically limited topic review.
 metadata:
-  review-contract: "3"
+  review-contract: "5"
 ---
 
 # Go Quality Report
 
-Coordinate the nine Go review skills and synthesize one evidence-backed overall result plus a separate maintainability profile. Review only; fixes, installation, publication and merge actions require their own user request. This skill needs the applicable topic skills, discovered by name through the host or a local skill catalog. It does not contain substitutes for them.
+Report engineering quality, defect risk and verified progress independently. Use the nine topic skills for the applicable scope. Review only; fixes, installation, publication and merge actions require their own user request. This skill needs the applicable topic skills, discovered by name through the host or a local skill catalog. It does not contain substitutes for them.
 
 ## 1. Fix the target
 
 Use the user's explicit target. For a changeset, record exact base/head or the supplied patch; for staged, unstaged or untracked work, record the actual snapshot and included paths. For a codebase/code-area review, record the revision/snapshot and named area. Ask a focused question only if plausible interpretations materially change what gets reviewed. Offer observed choices; do not guess a default branch or silently substitute the current checkout for a requested revision.
 
-For maintainability-only requests, read [maintainability](references/maintainability.md), assess that profile, and do not invent or rerun unrelated risk grades. Full codebase/code-area reports include the profile; changeset reports assess affected dimensions and explain the remainder.
+For maintainability-only requests, read [maintainability](references/maintainability.md), assess that profile, and do not invent or rerun unrelated risk grades. For repositories and packages, grade the maintainability profile. For a PR, assess only what the patch introduces, worsens or newly exposes. Judge whether requirements are met with proportionate complexity and verification. Assess affected dimensions and justify exclusions.
 
 Inspect metadata and file inventory first: relevant instructions, changed paths/statistics, modules, project type, support versions and tests/build configuration. Delegate deeper discovery for a large tree. Track later source changes and invalidate affected cards. Non-Go files such as migrations, CI, schemas and manifests can affect Go quality. If nothing implicates the Go topics, return Not applicable with scope and reason.
 
@@ -35,7 +35,7 @@ Keep the orchestrator context to the manifest, compact card summaries, finding i
 
 ## 4. Reconcile and close coverage
 
-Read [grading and reconciliation](references/grading.md). Check record scope, skill invocation, evidence and limits before considering grades. Namespaced local finding IDs prevent collisions. Deduplicate the same causal defect across chunks/topics, retaining separate independently actionable defects. Resolve contradictions against evidence, not votes or the most alarming label. Return focused questions to workers or inspect the necessary code. Keep original records and cards; reconcile into one canonical record with source IDs and accepted corrections.
+Read [grading and reconciliation](references/grading.md). Reapply the [source review sequence](references/source-review.md) to worker recommendations. Challenge the need for extra code, especially for unusual inputs. Look for a smaller fix and record where the existing design is simpler and sufficient. Namespaced local finding IDs prevent collisions. Deduplicate the same causal defect across chunks/topics, retaining separate independently actionable defects. Resolve contradictions against evidence, not votes or the most alarming label. Return focused questions to workers or inspect the necessary code. Keep original records and cards; reconcile into one canonical record with source IDs and accepted corrections.
 
 Perform targeted boundary reviews and close remaining material obligations. Retry/reassign an incomplete packet only with a concrete recovery plan; repeated identical blocked attempts add no evidence. Respect user time/cost constraints and report residual gaps. Sampling or a completed subset must not become a full-codebase claim.
 
@@ -43,9 +43,9 @@ For a code-area audit, save the independent current findings before reading earl
 
 ## 5. Grade and report
 
-Grade unique confirmed root causes using the shared rubric, never averages of card grades, clean-chunk dilution or automatic worst-card selection. Recompute topic rollups from unique in-topic causes when useful. A+ safeguards must also be independent and verified. Changing packet boundaries alone must not change the result.
+Use the [grading rules](references/grading.md) and record v2. Show the engineering or change grade beside peak defect risk. State the affected path, release decision, containment and clearing evidence for each major or critical issue. A high engineering grade never authorizes shipping. Compare progress only on matched evidence.
 
 Use the [review record](references/review-record.md) for canonical findings, topic assessments, coverage and ungraded decisions. Render the final report once. For a comparable repeat audit, use the [comparison command](references/repeat-audits.md) with both `--prior` and `--reconciliation`. Otherwise run `python3 /absolute/path/to/go-quality-report/scripts/render.py /output/review.json --output /output/report.md`, resolving the script relative to this skill. The renderer validates its inputs and computes the unique overall and per-topic grades. Python 3.10+ needs no additional packages. If unavailable, disclose that limit and follow the [report structure](references/reporting.md) manually.
 
-Deliver the rendered report with its full findings table and details unless the user requests another format. Material coverage gaps or unresolved evidence yield Insufficient evidence while retaining confirmed defects. Topic cards and provenance remain linked for inspection.
-Apply [maintainability](references/maintainability.md) alongside the defect report: seven evidence-backed ratings with confidence, representative change scenarios, and separate conclusions on cleanliness, structure and extensibility. Keep profile judgments separate from grade.py arithmetic.
+Lead the rationale with what merits action, what should stay simple and why. Scope any release advice to the affected path. Deliver the rendered report with its full findings table and details unless the user requests another format. Material coverage gaps or unresolved evidence yield Insufficient evidence while retaining confirmed defects. Topic cards and provenance remain linked for inspection.
+Apply [maintainability](references/maintainability.md) alongside the defect report: seven evidence-backed ratings with confidence, representative change scenarios, and separate conclusions on cleanliness, structure and extensibility. Grade only when the applicable dimensions have sufficient evidence.

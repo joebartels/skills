@@ -2,21 +2,39 @@
 
 ## Establish the evidence before counting
 
-1. Validate each card's target snapshot, scope, topic skill use and causal evidence. Trace its trigger and actual callers, guards, existing rule owners and meaningful test consumers. Record counterevidence and the work removed by the correction after preserving necessary responsibilities; a label or site count is not this analysis. Source tracing can suffice without reproduction. Unsupported concerns remain ungraded, not discounted to minor; missing material evidence remains a coverage gap. Admit supported causes into `findings`; retain consequential rejected, merged and unresolved candidates in `decisions`.
+1. Validate scope, coverage and provenance. Reapply the [source review sequence](source-review.md) even when multiple cards agree. Test the strongest case for leaving the code alone. Record the credible path, consequence, counterevidence and benefit of the smallest proportionate response. Keep consequential rejections, merges and unresolved material questions in `decisions`.
 2. Namespace each local ID as `chunk/topic/local-id`; local F1 is not globally unique. Build one canonical finding per independently actionable cause, retaining all source-card IDs and evidence. Merge repeated symptoms when the same causal correction resolves them; shared wording, location or severity alone is insufficient. A production fix and a test change remain distinct only when independently necessary.
 3. For each unique cause, use its greatest **supported** consequence across topics for the overall severity. A critical label requires supported severe/broad/irreversible reach. A systemic major requires demonstrated multiple distinct important boundaries/workflows, not repeated filenames or many agent mentions. Ask the responsible worker to substantiate a disputed classification; do not average disagreement or blindly accept the largest label. If an unresolved dispute could change the grade, keep that material uncertainty in coverage/limits rather than presenting a settled overall grade.
 4. Preserve original cards and record accepted corrections, canonical IDs, owners and topic-specific consequences. Reconcile maintenance overlap by consequence: local repeated implementation belongs to Code Quality; unnecessary API/dependency plumbing belongs to Architecture. A second label for the same cost does not justify another topic deduction. Distinct supported effects can still affect both topics with different severities. Recompute rollups from unique in-topic causes, not the mean or worst chunk grade.
-5. Deduplicate positive safeguards too. Two descriptions of one cancellation mechanism or one controlled risk do not establish two independent safeguards. A+ needs two verified nonroutine controls of distinct meaningful risks and complete material coverage, not two A+ cards or a minimum number of tools.
+5. Look for solutions where a smaller design removed a failure mode or kept a common edit local. A verified strength describes the result. Complexity, counts of safeguards and absence of bugs alone cannot establish excellence.
 
-## Scope and grade
+## Engineering quality
 
-When two supported readings of a consequence would change the letter, get a focused second reading of the trigger, consumer action and reach. With one reviewer, independently retrace the disputed step against the contract and the closest working case. Record the evidence that resolves the difference or keep the material uncertainty in coverage.
+For a repository, package or code area, assess the [seven dimensions](maintainability.md) independently of finding counts. A defect affects a dimension only through a separately demonstrated structural cost. Use the first applicable rule. An applicable dimension with Low confidence or missing evidence, missing required coverage, or no applicable profile evidence precludes a full grade. Explain exclusions. Never mark a missing assessment inapplicable.
 
-For a full requested scope, all material obligations must be complete or justified Not applicable. Partial, pending, unavailable or outcome-changing uncertainty means overall **Insufficient evidence**. Still report confirmed defects; an optional **Assessed-scope defect grade** describes their deduplicated counts only and must not be presented as the full result. No confirmed defects plus incomplete coverage does not warrant a partial A. If no topic is applicable, use **Not applicable**.
+| Engineering grade | Evidence |
+| --- | --- |
+| F | Fundamental inability to maintain the system safely |
+| D | Widespread obstacles to ordinary changes |
+| C | Systemic weakness or multiple Weak dimensions |
+| B− | One localized Weak dimension |
+| A+ | Every applicable dimension at least Strong, at least four of seven Exceptional |
+| A | At least five of seven Strong or better, remainder Adequate |
+| A− | At least four of seven Strong or better, remainder Adequate |
+| B+ | At least three of seven Strong or better, remainder Adequate |
+| B | Remaining sound profiles, all at least Adequate |
 
-With complete coverage, apply the first matching row below to unique confirmed causes using each topic's severity definitions. An important supported-contract failure is normally major even if its fix is small. Maintenance findings require a specific reading/change task and a correction preserving required responsibilities. Establish the apparently redundant work's purpose or the decision requiring synchronized edits; similar calls or values alone are insufficient. Local friction or a small repeated edit is minor; moderate requires a concrete failure mechanism or substantial coordination/reimplementation cost beyond site counts. Unknown implementation roles and hypothetical capabilities remain ungraded.
+Scale the thresholds by the applicable count, rounding required counts up. Scope impact beyond a local weakness needs evidence in the affected rows. Do not average topic grades. A profile-only request uses these anchors without implying any defect review.
 
-Strengths do not cancel defects. Independent causes accumulate across the requested scope regardless of packet boundaries, reviewer count or codebase size. Do not normalize by lines, average grades, or use confidence or remediation size as severity.
+## Defect risk and release decisions
+
+Peak confirmed severity determines risk. Critical maps to Critical, major to High, moderate to Moderate and minor to Low. Clear requires complete applicable review and no findings. Retain all counts. Incomplete risk coverage sets a lower bound from confirmed findings or Unassessed if none. Preserve Not applicable for irrelevant scopes. State the affected release path, temporary mitigation and clearing check for every major or critical risk. Keep unaffected releases separate. A letter cannot cancel a risk.
+
+## Changesets and topic reviews
+
+For a PR, check intent, tests, scope, ownership and the cost of the change. Grade the change against affected dimensions only. A sound patch with complete evidence, no actionable findings and no Weak dimension earns A, or A+ with exceptional evidence under the profile rule. A weakness or new defect caps that grade at the lower of its structural grade and the topic rubric below. A project requiring A or better can enforce that rule independently of historical debt. Never offer approval from the grade alone.
+
+Use the following count anchors for standalone topic cards and change defect caps only. Preserve each topic’s own consequences. A+ on a topic requires an explicitly evidenced exceptional strength. No safeguard quota applies.
 
 | Grade | Anchor |
 | --- | --- |
@@ -28,17 +46,9 @@ Strengths do not cancel defects. Independent causes accumulate across the reques
 | B | No major or critical issue; one moderate issue with at most one minor issue. |
 | B+ | No moderate or worse issue; two or more minor issues. |
 | A- | Exactly one minor issue and no moderate or worse issue. |
-| A+ | Meets A, with two independent, verified safeguards controlling distinct meaningful risks beyond routine correct setup. |
+| A+ | Meets A with exceptional, verified design or verification evidence for this topic. |
 | A | No actionable issue; at least one relevant strength is verified and material applicable risks are assessed. |
 
-A requires a relevant verified strength and assessment of all material risks. The two A+ safeguards can occur anywhere relevant within that completed scope; every topic need not itself earn A+. A grade is a quality assessment, not an automatic merge authorization.
+## Calculation and history
 
-## Record and calculator
-
-The [review record](review-record.md) is the maintained authoring format. `render.py` projects its canonical causes, per-topic consequences, coverage, strengths and safeguards into ledgers and calls `grade.calculate`. Unresolved decisions create coverage gaps in every affected topic. The renderer derives overall severity from the greatest supported topic consequence and counts each canonical cause once; it cannot prove the semantic reconciliation.
-
-The existing `grade.py /path/to/ledger.json` CLI remains available for arithmetic-only consumers. A ledger has `scope`, `coverage` (id/status/reason), `findings` (id/severity/cause/evidence/correction; optional systemic and required reach for critical/systemic major), `strengths` (id/evidence), and `safeguards` (id/risk/evidence/nonroutine). Evidence here is text, unlike record evidence arrays. Coverage statuses and severity anchors are unchanged. New reviews should author the richer record and let the renderer build these projections rather than maintain a second ledger by hand.
-
-## Separate maintainability assessment
-
-A/A+ describes the completed defect review under these anchors, not a universal claim of elegance or ease of change. The [maintainability profile](maintainability.md) supplies positive, scenario-based evidence separately. Its ordinal ratings and confidence are not calculator inputs and do not alter this table. Profile findings count only when they establish independently actionable causes under the relevant topic rubric.
+[Review record v2](review-record.md) is the authoring format. The renderer deduplicates by canonical finding ID and computes risk, grade and repeat comparisons. Reviewers verify admission, independence, evidence, scope and actual release impact. Version 1 records and the legacy grade.py ledger CLI keep their original defect arithmetic for historical comparisons. Never relabel an old letter as an engineering grade.
