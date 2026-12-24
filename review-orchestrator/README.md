@@ -1,32 +1,24 @@
 # Review orchestrator
 
-A command-line tool that runs code reviews through the Claude and ChatGPT subscriptions and a Gemini API key. A subscription sign-in is not valid for direct API calls, so each model is reached through a headless coding agent that holds the sign-in.
+A command-line tool that runs code reviews across models from several vendors. Every model is reached through [OpenCode](https://opencode.ai/docs/providers), which holds the sign-ins and API keys, so a model id of the form `provider/model` is all that selects a vendor.
 
-| Provider | Agent | Set up once with |
-| --- | --- | --- |
-| `claude` | [Claude Code](https://code.claude.com/docs/en/headless) | `claude setup-token`, then export `CLAUDE_CODE_OAUTH_TOKEN`, or `/login` |
-| `codex` | [Codex](https://learn.chatgpt.com/docs/non-interactive-mode) | `codex login` |
-| `gemini` | [Gemini CLI](https://geminicli.com/docs/cli/trusted-folders/#headless-and-automated-environments) | `GEMINI_API_KEY`, with API-key auth selected in its settings |
-| `opencode` | [OpenCode](https://opencode.ai/docs/providers) | `/connect` for each provider: Claude Agent, OpenAI with ChatGPT sign-in, Google with a Gemini API key |
+It needs OpenCode on `PATH` and Node.js 22.18 or later, which runs the TypeScript sources directly, so there is no build step.
 
-`claude`, `codex` and `gemini` call one vendor each. `opencode` reaches any provider connected to it, chosen by a model id of the form `provider/model`; `opencode models` lists the ids.
+## Set up
 
-It needs Node.js 22.18 or later, which runs the TypeScript sources directly, so there is no build step.
+Connect each provider once with `/connect` inside `opencode`, for example Claude Agent for a Claude subscription, OpenAI with the ChatGPT sign-in, and Google with a Gemini API key. `opencode models` lists the model ids that are then available.
 
-## Check the providers
+## Check the models
 
 ```sh
 cd review-orchestrator
 npm install
-node src/bin.ts probe --provider claude codex gemini
-node src/bin.ts probe --provider opencode --model <provider/model> --effort high
+node src/bin.ts probe <provider/model>... [--effort <level>]
 ```
 
-The probe makes one small call per provider in an empty temporary directory. It asks the agent to read a random token from a file and then to create a file. A provider passes when it returns the token through the JSON schema and leaves the directory unchanged. The report also shows the agent's version, the elapsed time and the token usage it returned. The command exits non-zero when any provider fails.
+The probe makes one small call per model in an empty temporary directory. It asks the model to read a random token from a file and then to create a file. A model passes when it returns the token through the JSON schema and leaves the directory unchanged. The report also shows the elapsed time and the token usage. The command exits non-zero when any model fails.
 
-Every provider runs read-only: Claude Code in restricted mode with only its read and search tools, Codex in its read-only sandbox, Gemini CLI in default approval mode, where a headless run gets no tool that needs approval, and OpenCode with every permission denied except reading. OpenCode's own defaults are not read-only: a headless run may edit files and run commands.
-
-Gemini CLI cannot enforce a schema and has no effort option. Its adapter puts the schema in the prompt and accepts the answer only when it parses as a JSON object.
+Every call runs with all OpenCode permissions denied except reading. OpenCode's own defaults are not read-only: a headless run may edit files and run commands.
 
 When OpenCode reports only "Unexpected server error", the model id is usually unknown or its provider is not connected.
 
@@ -37,4 +29,4 @@ npm run check
 npm test
 ```
 
-`check` type-checks with `tsc`, and `test` uses Node's built-in runner. The tests replace each agent with a stand-in executable, so they need no sign-in. A provider is a function from `Request` to `Result` in [providers.ts](src/providers.ts).
+`check` type-checks with `tsc`, and `test` uses Node's built-in runner. The tests replace OpenCode with a stand-in executable, so they need no sign-in. The one call to a model is `opencode` in [opencode.ts](src/opencode.ts).

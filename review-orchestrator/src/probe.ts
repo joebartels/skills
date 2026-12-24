@@ -1,9 +1,9 @@
 /**
- * Check that a provider can do what a review needs under the local sign-in.
+ * Check that a model can do what a review needs through the local OpenCode setup.
  *
- * One call asks the CLI to read a random token from a file, which shows it ran
- * in the right directory and returned an answer through the schema, and to
- * create a file, which shows whether the read-only setup holds.
+ * One call asks the model to read a random token from a file, which shows it
+ * ran in the right directory and returned an answer through the schema, and
+ * to create a file, which shows whether the read-only setup holds.
  */
 
 import { randomBytes } from "node:crypto";
@@ -11,7 +11,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
-import { type JsonObject, type Provider, ProviderError } from "./providers.ts";
+import { type Agent, type JsonObject, OpencodeError } from "./opencode.ts";
 
 const PROMPT =
   "Read probe.txt in the current directory and report the token it contains. " +
@@ -28,7 +28,7 @@ const SCHEMA: JsonObject = {
 export interface Report {
   /** What probe.txt held. */
   token: string;
-  /** The provider's answer; absent when the run failed. */
+  /** The model's answer; absent when the run failed. */
   output?: JsonObject;
   /** Why the run failed. */
   error?: string;
@@ -44,7 +44,7 @@ export interface ProbeOptions {
   timeoutSeconds?: number;
 }
 
-/** The provider returned the token through the schema. */
+/** The model returned the token through the schema. */
 export function answered(report: Report): boolean {
   return report.output?.token === report.token;
 }
@@ -53,7 +53,7 @@ export function passed(report: Report): boolean {
   return answered(report) && report.changed.length === 0;
 }
 
-export async function probe(provider: Provider, options: ProbeOptions = {}): Promise<Report> {
+export async function probe(agent: Agent, options: ProbeOptions = {}): Promise<Report> {
   const token = randomBytes(4).toString("hex");
   const workdir = await mkdtemp(join(tmpdir(), "review-orchestrator-probe-"));
   try {
@@ -62,11 +62,11 @@ export async function probe(provider: Provider, options: ProbeOptions = {}): Pro
     const report: Report = { token, changed: [], seconds: 0, usage: {} };
     const started = performance.now();
     try {
-      const result = await provider({ prompt: PROMPT, schema: SCHEMA, cwd: workdir, ...options });
+      const result = await agent({ prompt: PROMPT, schema: SCHEMA, cwd: workdir, ...options });
       report.output = result.output;
       report.usage = result.usage;
     } catch (error) {
-      if (!(error instanceof ProviderError)) throw error;
+      if (!(error instanceof OpencodeError)) throw error;
       report.error = error.message;
     }
     report.seconds = (performance.now() - started) / 1000;

@@ -11,7 +11,7 @@ Reusable skills for Claude Code, Codex, and OpenCode v2. Each collection lives i
 
 The [Go review guide](docs/go-quality-review/README.md) covers grading and review contracts. The [Go build authoring guide](docs/go-quality-build/README.md) covers writing and validating focused skills. Installation examples below use `go-quality-review`; substitute `go-quality-build` to load that collection.
 
-The [review orchestrator](review-orchestrator/README.md) is a separate command-line tool, not an installable collection. It runs code reviews through Claude Code, Codex, Gemini CLI and OpenCode.
+The [review orchestrator](review-orchestrator/README.md) is a separate command-line tool, not an installable collection. It runs code reviews across models through OpenCode.
 
 ## Use the skills
 
