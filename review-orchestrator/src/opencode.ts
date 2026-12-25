@@ -53,7 +53,13 @@ const READ_ONLY = [
 /** How many times the model is asked to fix an answer that does not match the schema. */
 const CORRECTIONS = 2;
 
-export async function opencode(request: Request): Promise<Result> {
+/**
+ * Runs one request in an OpenCode session of its own and returns the validated answer.
+ *
+ * `patienceSeconds` is how long one HTTP request waits for the model before it is sent again.
+ * Node's fetch gives up on a response after five minutes, so it stays below that. Tests shorten it.
+ */
+export async function opencode(request: Request, patienceSeconds = 240): Promise<Result> {
   const seconds = request.timeoutSeconds ?? 600;
   const timeout = AbortSignal.timeout(seconds * 1000);
   const signal = request.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
@@ -79,7 +85,7 @@ export async function opencode(request: Request): Promise<Result> {
         `It must match this JSON Schema:\n${JSON.stringify(request.schema)}`;
       for (let attempt = 0; ; attempt++) {
         await client.session.prompt({ sessionID: session.id, text }, { signal });
-        await client.experimental.session.wait({ sessionID: session.id }, { signal });
+        await finished(client, session.id, signal, patienceSeconds);
         const messages = await client.session.context({ sessionID: session.id });
         const failed = failure(messages);
         if (failed) throw new OpencodeError(failed);
@@ -102,6 +108,19 @@ export async function opencode(request: Request): Promise<Result> {
     if (timeout.aborted) throw new OpencodeError(`no answer within ${seconds}s`);
     if (request.signal?.aborted) throw new OpencodeError("cancelled");
     throw new OpencodeError(error instanceof Error ? error.message : JSON.stringify(error));
+  }
+}
+
+/** Waits for the session to finish its turn, however long the model takes. */
+async function finished(client: ReturnType<typeof OpenCode.make>, sessionID: string, signal: AbortSignal, patienceSeconds: number) {
+  for (;;) {
+    const patience = AbortSignal.timeout(patienceSeconds * 1000);
+    try {
+      return await client.experimental.session.wait({ sessionID }, { signal: AbortSignal.any([signal, patience]) });
+    } catch (error) {
+      // Only this request ran out of patience. The session is still working, so wait for it again.
+      if (signal.aborted || !patience.aborted) throw error;
+    }
   }
 }
 

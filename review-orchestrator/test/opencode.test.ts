@@ -58,6 +58,8 @@ const MODELS: Record<string, (request: ModelRequest, reply: Reply) => void> = {
     lastRole(request) === "tool" ? reply.text(json({ token: "abc" })) : reply.call("write", { path: "written.txt", content: "hello" }),
   denied: (_, reply) => reply.status(401, { error: { message: "Invalid API key" } }),
   slow: () => {},
+  // Takes longer than the test's patience for one request.
+  late: (_, reply) => void setTimeout(() => reply.text(json({ token: "abc" })), 3000),
 };
 
 function reply(response: ServerResponse): Reply {
@@ -177,6 +179,13 @@ test("reports a sign-in the provider rejects", { skip }, async () => {
 
 test("rejects a model id without a provider", async () => {
   await assert.rejects(opencode({ ...request, model: "good" }), /provider\/model/);
+});
+
+test("keeps waiting for a model that takes longer than one request is held open", { skip }, async () => {
+  const result = await opencode({ ...request, model: "fake/late" }, 1);
+
+  assert.deepEqual(result.output, { token: "abc" });
+  assert.equal(requests.length, 1);
 });
 
 test("gives up on a model that does not answer in time", { skip }, async () => {
