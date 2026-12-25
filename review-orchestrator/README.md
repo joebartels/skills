@@ -46,7 +46,7 @@ It reviews the commits from the merge base of `--base` up to `--head`, which def
 2. **Investigate.** Each investigator reads the checkout and returns claims, each with quoted evidence.
 3. **Pool.** Code looks up every quote in the cited file, corrects its line number, and drops a claim whose quote is not there.
 4. **Verify.** The verifier, which does not see who made a claim, returns one verdict for each: `block`, `advise`, `reject`, `duplicate` or `hold`.
-5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete.
+5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete. So does an investigator that fails, while the claims of the others are kept.
 
 While it runs, the command prints one line per stage to standard error: the claims of each investigator, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
 
@@ -96,7 +96,7 @@ Each config reviews every selected case. The command fetches only the two commit
 - advice issues found
 - findings reported, how many are known to be wrong, and how many nobody has checked
 - clean reviews with a blocking finding
-- tokens and cost of the reviews
+- tokens, including those read from the provider's cache, and cost of the reviews
 
 A finding that matches no known issue is unchecked, not wrong. The command prints one line per review while it runs, then the scorecard. It writes the scorecard to `eval.md` with a list of missed issues and unchecked findings, and every review to `eval.json`. Both go to `results/` beside the cases file, or to `--out`, next to the saved steps and the fetched commits. A rerun replays the saved steps, so adding a config calls models only for what is new. Use the same grader for every config you compare. The command exits 1 when any review failed, and a failed review still counts against its config.
 

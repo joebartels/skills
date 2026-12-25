@@ -95,6 +95,8 @@ export interface Outcome {
 
 export interface Usage {
   input: number;
+  /** Input tokens read from the provider's cache, which `input` does not include. */
+  cached: number;
   output: number;
   cost: number;
 }
@@ -107,7 +109,7 @@ export interface Usage {
  * fetched repositories are kept under `out`.
  */
 export async function evaluate(kase: Case, run: number, config: Config, grader: string, agent: Agent, out: string): Promise<Outcome> {
-  const usage: Usage = { input: 0, output: 0, cost: 0 };
+  const usage: Usage = { input: 0, cached: 0, output: 0, cost: 0 };
   let checkout: { repository: string; target: Target } | undefined;
   try {
     const repository = await fetched(kase, join(out, "repositories"));
@@ -116,6 +118,7 @@ export async function evaluate(kase: Case, run: number, config: Config, grader: 
     const metered: Agent = async (request) => {
       const result = await saved(request);
       for (const key of ["input", "output", "cost"] as const) usage[key] += Number(result.usage[key]) || 0;
+      usage.cached += Number((result.usage.cache as { read?: number } | undefined)?.read) || 0;
       return result;
     };
     const result = await review(checkout.target, config, metered);
@@ -269,7 +272,7 @@ function measures(run: Run, counted: Tally[]): [string, string][] {
     ["Wrong findings", `${wrong.length}, ${wrong.filter(isBlocking).length} of them blocking`],
     ["Findings nobody has checked", String(findings.filter(isUnchecked).length)],
     ["Clean reviews with a blocking finding", of(clean.filter((one) => one.findings.some(isBlocking)).length, clean.length)],
-    ["Tokens in and out", `${used("input")} and ${used("output")}`],
+    ["Tokens in, cached and out", `${used("input")}, ${used("cached")} and ${used("output")}`],
     ["Cost", `$${used("cost").toFixed(2)}`],
   ];
 }

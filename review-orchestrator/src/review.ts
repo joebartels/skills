@@ -62,10 +62,12 @@ export interface JudgedClaim extends PooledClaim {
 export interface Review {
   base: string;
   head: string;
-  /** False when a claim is held or unverified, so an empty list of findings does not mean clean. */
+  /** False when a claim is held or unverified, or an investigator failed, so an empty list of findings does not mean clean. */
   complete: boolean;
   claims: JudgedClaim[];
   dropped: DroppedClaim[];
+  /** Investigators that failed, each with its error. Their claims are missing from the review. */
+  failures: string[];
 }
 
 const text = { type: "string" };
@@ -193,7 +195,7 @@ export async function verify(agent: Agent, target: Target, claims: PooledClaim[]
 }
 
 /** Attaches each claim's verdict and decides whether the review is complete. */
-export function reconcile(target: Target, pooled: PooledClaim[], dropped: DroppedClaim[], decisions: Decision[]): Review {
+export function reconcile(target: Target, pooled: PooledClaim[], dropped: DroppedClaim[], decisions: Decision[], failures: string[] = []): Review {
   const decided = new Map(decisions.map((decision) => [decision.claim, decision]));
   const claims = pooled.map((claim): JudgedClaim => {
     const decision = decided.get(claim.id);
@@ -207,6 +209,6 @@ export function reconcile(target: Target, pooled: PooledClaim[], dropped: Droppe
     }
     return { ...claim, verdict: "duplicate", duplicate_of: original.claim, reason: decision.reason };
   });
-  const complete = claims.every((claim) => claim.verdict !== "unverified" && claim.verdict !== "hold");
-  return { base: target.base, head: target.head, complete, claims, dropped };
+  const complete = failures.length === 0 && claims.every((claim) => claim.verdict !== "unverified" && claim.verdict !== "hold");
+  return { base: target.base, head: target.head, complete, claims, dropped, failures };
 }

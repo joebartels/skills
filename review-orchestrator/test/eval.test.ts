@@ -79,7 +79,7 @@ function scripted() {
     } else {
       output = { matches: ids.map((id) => ({ claim: id, issue: { C1: "quantity", C2: "floats" }[id] ?? "" })) };
     }
-    return { output, usage: { input: 100, output: 10, cost: 0.25 }, raw: "" };
+    return { output, usage: { input: 100, output: 10, cost: 0.25, cache: { read: 1000, write: 0 } }, raw: "" };
   };
   return { agent, requests };
 }
@@ -121,7 +121,7 @@ test("the scorecard compares configs on issues found, wrong findings, clean case
     "Wrong findings": ["0, 0 of them blocking", "1, 1 of them blocking"],
     "Findings nobody has checked": ["0", "2"],
     "Clean reviews with a blocking finding": ["0 of 1", "1 of 1"],
-    "Tokens in and out": ["400 and 40", "400 and 40"],
+    "Tokens in, cached and out": ["400, 4000 and 40", "400, 4000 and 40"],
     "Cost": ["$1.00", "$1.00"],
   });
   assert.equal(errors, [

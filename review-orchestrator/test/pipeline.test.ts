@@ -9,6 +9,7 @@ import { afterEach, beforeEach, test, type TestContext } from "node:test";
 
 import { main } from "../src/cli.ts";
 import { review } from "../src/graph.ts";
+import { render } from "../src/report.ts";
 import { type Agent, OpencodeError, type Request } from "../src/opencode.ts";
 import { stored } from "../src/store.ts";
 import { freeze, git, release } from "../src/target.ts";
@@ -90,6 +91,23 @@ test("a review sends the verifier only the claims whose evidence exists", async 
   assert.match(requests[0]!.prompt, /Head commit: [0-9a-f]{40}[^]*\+  for \(const item of items\) sum \+= item\.price;/);
   assert.match(requests[1]!.prompt, /"id": "C1"/);
   assert.doesNotMatch(requests[1]!.prompt, /Totals are rounded/);
+});
+
+test("a review keeps what one investigator found when another fails, and is incomplete", async () => {
+  const { agent } = scripted([REAL], block);
+  const flaky: Agent = async (request) => {
+    if (request.model === "fake/broken") throw new OpencodeError("provider.rate-limit: slow down");
+    return agent(request);
+  };
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+
+  const result = await review(target, { ...CONFIG, investigators: ["fake/finder#high", "fake/broken"] }, flaky);
+  await release(repository, target);
+
+  assert.deepEqual(result.claims.map((claim) => claim.verdict), ["block"]);
+  assert.deepEqual(result.failures, ["investigate fake/broken: provider.rate-limit: slow down"]);
+  assert.equal(result.complete, false);
+  assert.match(render(result, CONFIG.report), /Incomplete: 1 finding[^]*Part of this review is missing, because a model failed:\n\n- investigate fake\/broken/);
 });
 
 test("a review with no surviving claim does not call the verifier", async () => {

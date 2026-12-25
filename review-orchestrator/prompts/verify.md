@@ -9,8 +9,8 @@ For every claim:
 
 Return exactly one verdict for every claim ID:
 
-- `block`: a required guarantee fails on a path that callers can reach. The guarantee must come from the repository's own documentation, types, tests or established behavior.
-- `advise`: the claim is correct and a change would help, but no required guarantee fails. Optional coverage and optional hardening belong here.
+- `block`: the change causes a concrete failure on a path that callers can reach, opens a security hole, or adds a test or check that does not prove what it claims. The expected behavior must come from the repository's own documentation, types, tests or established behavior.
+- `advise`: the claim is correct and a change would help, but nothing above applies. Inaccurate comments and documentation, optional coverage and optional hardening belong here.
 - `reject`: the evidence refutes the claim, a safeguard prevents the failure, or the problem is outside this change.
 - `duplicate`: another claim describes the same cause and the same effect. Put that claim's ID in `duplicate_of`, and give the verdict itself on that other claim.
 - `hold`: a fact you could not establish would change the decision. Name the fact.

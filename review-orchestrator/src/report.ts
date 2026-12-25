@@ -11,6 +11,9 @@ export function render(review: Review, report: Verdict[]): string {
     `# Review of ${review.head.slice(0, 12)}`,
     `Base ${review.base.slice(0, 12)}. ${summary(review, findings.length)}`,
   ];
+  if (review.failures.length > 0) {
+    lines.push(`Part of this review is missing, because a model failed:\n\n${review.failures.map((failure) => `- ${failure}`).join("\n")}`);
+  }
   for (const claim of findings) lines.push(section(claim, review));
   if (unresolved.length > 0) {
     lines.push("## Unresolved", "These claims were neither confirmed nor refuted, so this review is incomplete.");
