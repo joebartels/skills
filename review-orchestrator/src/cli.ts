@@ -1,9 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { Command } from "commander";
 
 import { ConfigError, loadConfig } from "./config.ts";
+import { CaseError, evaluate, loadCases, type Run, scorecard } from "./eval.ts";
 import { review } from "./graph.ts";
 import { type Agent, opencode, OpencodeError } from "./opencode.ts";
 import { answered, passed, probe, type Report } from "./probe.ts";
@@ -15,6 +16,14 @@ interface ReviewFlags {
   config: string;
   base: string;
   head: string;
+  out?: string;
+  timeout: number;
+}
+
+interface EvalFlags {
+  cases: string;
+  config: string[];
+  grader: string;
   out?: string;
   timeout: number;
 }
@@ -70,10 +79,38 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
         await release(repository, target);
       }
     });
+  program
+    .command("eval")
+    .description("score one or more configs against cases with known answers")
+    .requiredOption("--cases <dir>", "directory of case files")
+    .requiredOption("--config <file...>", "config files to compare")
+    .requiredOption("--grader <model>", "model that matches claims to the cases' labels")
+    .option("--out <dir>", "where the scorecard and saved steps go (default: results in the cases directory)")
+    .option("--timeout <seconds>", "seconds to wait for each model", parseFloat, 1800)
+    .action(async (flags: EvalFlags) => {
+      const cases = await loadCases(flags.cases);
+      const out = resolve(flags.out ?? join(flags.cases, "results"));
+      const bounded: Agent = (request) => agent({ ...request, timeoutSeconds: flags.timeout, signal: interrupt.signal });
+      const runs: Run[] = await Promise.all(
+        flags.config.map(async (file) => ({ name: basename(file, ".json"), config: await loadConfig(file), outcomes: [] })),
+      );
+      for (const run of runs) {
+        for (const kase of cases) {
+          run.outcomes.push(await evaluate(kase, run.config, flags.grader, bounded, join(out, "steps")));
+          if (interrupt.signal.aborted) throw new OpencodeError("cancelled");
+        }
+      }
+      const markdown = scorecard(cases, runs);
+      await mkdir(out, { recursive: true });
+      await writeFile(join(out, "eval.json"), `${JSON.stringify(runs, null, 2)}\n`);
+      await writeFile(join(out, "eval.md"), markdown);
+      console.log(markdown);
+      if (runs.some((run) => run.outcomes.some((outcome) => outcome.error !== undefined))) status = 1;
+    });
   try {
     await program.parseAsync(args, { from: "user" });
   } catch (error) {
-    if (!(error instanceof OpencodeError || error instanceof ConfigError || error instanceof GitError)) throw error;
+    if (!(error instanceof OpencodeError || error instanceof ConfigError || error instanceof CaseError || error instanceof GitError)) throw error;
     console.error(`error: ${error.message}`);
     status = 1;
   } finally {
