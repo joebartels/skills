@@ -1,7 +1,7 @@
 // Scoring configurations against labelled cases, with a scripted function in place of the models.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test, type TestContext } from "node:test";
@@ -168,6 +168,16 @@ test("a second run replays the saved steps without calling a model", async (cont
   });
 
   assert.equal(second.output, first.output);
+});
+
+test("a case can name its repository by URL, which is cloned once", async (context) => {
+  await writeCase("harmless", { ...JSON.parse(await readFile(join(cases, "harmless.json"), "utf8")), repository: `file://${join(directory, "shop")}` });
+
+  const { status, output } = await runEval(context, scripted().agent, ["careful.json"]);
+
+  assert.equal(status, 0);
+  assert.match(output, /\| Reviews completed \| 2 of 2 \|/);
+  assert.equal((await readdir(join(cases, "results", "repositories"))).length, 1);
 });
 
 test("the eval command explains a case file without labels", async (context) => {

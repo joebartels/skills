@@ -68,11 +68,13 @@ A case is a JSON file that names a change and says what a review of it should fi
 }
 ```
 
-`repository` is a git repository on disk that holds both commits. A relative path starts from the case file's directory. A label with `"defect": true` is something the review should report, and one with `"defect": false` is something that looks like a defect and is not. A case with no defect measures false alarms.
+`repository` is a git repository that holds both commits: a path, relative to the case file's directory, or a URL, which is cloned once into the output directory. Other fields, such as where a label comes from, are ignored. A label with `"defect": true` is something the review should report, and one with `"defect": false` is something that looks like a defect and is not. A case with no defect measures false alarms.
 
 ```sh
-node src/bin.ts eval --cases <dir> --grader <provider/model#variant> --config <file>...
+node src/bin.ts eval --cases cases --grader <provider/model#variant> --config <file>...
 ```
+
+[cases/](cases) holds changes to public Go projects. Each one with a defect is a commit that a later commit of the project names as the cause of a bug, and the label says what that later commit fixed. The cases without a defect are those fixes.
 
 Each config reviews every case in the directory. The grader model then matches each claim to a label without seeing the verdicts, and code counts the rest. The scorecard has one column per config:
 
@@ -84,7 +86,7 @@ Each config reviews every case in the directory. The grader model then matches e
 
 Below the table, each config lists what to look at: defects nobody claimed, defects the verifier lost, false alarms, and findings that match no label. Judge such a finding once and add a label for it, so that later runs count it. Use the same grader for every config you compare.
 
-The scorecard is written to `results/` in the cases directory, or to `--out`, next to the saved steps. A rerun replays them, so adding a config calls models only for what is new. The command exits 1 when a model failed in any case. A failed case still counts against its config.
+The scorecard is written to `results/` in the cases directory, or to `--out`, next to the saved steps and the cloned repositories. A rerun replays them, so adding a config calls models only for what is new. The command exits 1 when a model failed in any case. A failed case still counts against its config.
 
 ## How a call is constrained
 

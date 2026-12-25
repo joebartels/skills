@@ -85,7 +85,7 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
     .requiredOption("--cases <dir>", "directory of case files")
     .requiredOption("--config <file...>", "config files to compare")
     .requiredOption("--grader <model>", "model that matches claims to the cases' labels")
-    .option("--out <dir>", "where the scorecard and saved steps go (default: results in the cases directory)")
+    .option("--out <dir>", "where the scorecard, saved steps and cloned repositories go (default: results in the cases directory)")
     .option("--timeout <seconds>", "seconds to wait for each model", parseFloat, 1800)
     .action(async (flags: EvalFlags) => {
       const cases = await loadCases(flags.cases);
@@ -96,7 +96,7 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
       );
       for (const run of runs) {
         for (const kase of cases) {
-          run.outcomes.push(await evaluate(kase, run.config, flags.grader, bounded, join(out, "steps")));
+          run.outcomes.push(await evaluate(kase, run.config, flags.grader, bounded, out));
           if (interrupt.signal.aborted) throw new OpencodeError("cancelled");
         }
       }

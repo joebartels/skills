@@ -6,6 +6,7 @@
  * matches each claim to a label. Everything after that is counting.
  */
 
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
@@ -14,7 +15,7 @@ import { review } from "./graph.ts";
 import { type Agent, type JsonObject, OpencodeError } from "./opencode.ts";
 import type { JudgedClaim, Review } from "./review.ts";
 import { stored } from "./store.ts";
-import { freeze, release, type Target } from "./target.ts";
+import { freeze, git, release, type Target } from "./target.ts";
 
 /** A case file is missing or malformed. */
 export class CaseError extends Error {}
@@ -29,7 +30,7 @@ export interface Label {
 
 export interface Case {
   name: string;
-  /** The git repository that holds both commits. */
+  /** The git repository that holds both commits: a path, or a URL to clone. */
   repository: string;
   base: string;
   head: string;
@@ -54,7 +55,7 @@ export interface Usage {
   cost: number;
 }
 
-/** Loads every `<name>.json` in a directory. A relative `repository` is resolved against the directory. */
+/** Loads every `<name>.json` in a directory. A relative `repository` path is resolved against the directory. */
 export async function loadCases(directory: string): Promise<Case[]> {
   const files = await readdir(directory).catch((error: Error) => {
     throw new CaseError(`cannot read cases in ${directory}: ${error.message}`);
@@ -82,11 +83,22 @@ async function loadCase(directory: string, file: string): Promise<Case> {
     throw invalid('"labels" must be a list of {"id", "defect", "summary"}');
   }
   if (new Set(labels.map((label) => label.id)).size < labels.length) throw invalid("two labels share an id");
-  return { name: basename(file, ".json"), repository: resolve(directory, repository), base, head, labels };
+  return { name: basename(file, ".json"), repository: isUrl(repository) ? repository : resolve(directory, repository), base, head, labels };
 }
 
 function isText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
+}
+
+const isUrl = (repository: string) => repository.includes("://");
+
+/** Returns where a case's repository is on disk. One named by URL is cloned into the cache the first time. */
+async function local(repository: string, cache: string): Promise<string> {
+  if (!isUrl(repository)) return repository;
+  const directory = join(cache, repository.replace(/[^\w.-]+/g, "-"));
+  // File contents are left out of the clone. Git fetches those of the reviewed commits when it needs them.
+  if (!existsSync(directory)) await git(".", "clone", "--quiet", "--bare", "--filter=blob:none", repository, directory);
+  return directory;
 }
 
 /**
@@ -94,12 +106,14 @@ function isText(value: unknown): value is string {
  *
  * A model failure is recorded on the outcome instead of thrown, so that the
  * case counts against the configuration and the other cases still run.
+ * Saved steps and cloned repositories are kept under `out`.
  */
-export async function evaluate(kase: Case, config: Config, grader: string, agent: Agent, steps: string): Promise<Outcome> {
+export async function evaluate(kase: Case, config: Config, grader: string, agent: Agent, out: string): Promise<Outcome> {
   const usage: Usage = { input: 0, output: 0, cost: 0 };
-  const target = await freeze(kase.repository, kase.base, kase.head);
+  const repository = await local(kase.repository, join(out, "repositories"));
+  const target = await freeze(repository, kase.base, kase.head);
   try {
-    const saved = stored(agent, steps, target.head);
+    const saved = stored(agent, join(out, "steps"), target.head);
     const metered: Agent = async (request) => {
       const result = await saved(request);
       for (const key of ["input", "output", "cost"] as const) usage[key] += Number(result.usage[key]) || 0;
@@ -111,7 +125,7 @@ export async function evaluate(kase: Case, config: Config, grader: string, agent
     if (!(error instanceof OpencodeError)) throw error;
     return { case: kase.name, error: error.message, matches: {}, usage };
   } finally {
-    await release(kase.repository, target);
+    await release(repository, target);
   }
 }
 

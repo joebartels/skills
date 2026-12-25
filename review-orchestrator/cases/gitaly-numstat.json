@@ -1,0 +1,19 @@
+{
+  "repository": "https://gitlab.com/gitlab-org/gitaly.git",
+  "base": "d7e6bee4cf1d5b578a4ab8925319e699266dbec3",
+  "head": "db39e26f8f8a8da62e2c2db00325cf51315c89db",
+  "labels": [
+    {
+      "id": "numstat-after-overflow",
+      "defect": true,
+      "summary": "internal/gitaly/service/diff/commit_diff.go: every entry left in the diff manifest is passed to git-diff --numstat as a whitespace-only change. When a limit stops the diff early, the manifest also holds the changes that were never visited, so they are all passed too and the RPC can fail after the overflow marker was sent.",
+      "source": "https://gitlab.com/gitlab-org/gitaly/-/commit/2c2ced7bf"
+    },
+    {
+      "id": "numstat-argument-limit",
+      "defect": true,
+      "summary": "internal/gitaly/service/diff/commit_diff.go: each whitespace-only path is passed to git-diff --numstat as a command-line argument, without a bound. A comparison with tens of thousands of whitespace-only changes exceeds the kernel's argument limit, spawning git fails with E2BIG, and the RPC returns an Internal error.",
+      "source": "https://gitlab.com/gitlab-org/gitaly/-/commit/fe1873c97"
+    }
+  ]
+}

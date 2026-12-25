@@ -1,0 +1,13 @@
+{
+  "repository": "https://gitlab.com/gitlab-org/gitaly.git",
+  "base": "b5e4f12da6ee401f48037af18927c8202997c0fa",
+  "head": "9d5cc9c81874dcce9b551e80e31284a2dd084ba6",
+  "labels": [
+    {
+      "id": "unbounded-error-detail",
+      "defect": true,
+      "summary": "internal/gitaly/service/operations/merge_to_ref.go: UserMergeToRef now returns a MergeConflictError detail that lists every conflicting file. The detail travels in the gRPC status trailers, so a merge with many conflicting files makes trailers larger than clients accept, and the client gets a transport error instead of FailedPrecondition.",
+      "source": "https://gitlab.com/gitlab-org/gitaly/-/commit/7fc839993"
+    }
+  ]
+}
