@@ -93,8 +93,8 @@ Each config reviews every selected case. The command fetches only the two commit
 
 - reviews completed
 - blocking issues that an investigator claimed, that reached the report, and that the report marked blocking
-- advice issues found
-- findings reported, how many are known to be wrong, and how many nobody has checked
+- advice issues found, and how many of them were marked blocking
+- findings reported, how many are known to be wrong, and how many nobody has checked, each with its count of blocking findings
 - clean reviews with a blocking finding
 - tokens, including those read from the provider's cache, and cost of the reviews
 

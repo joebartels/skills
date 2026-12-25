@@ -261,7 +261,8 @@ function measures(run: Run, counted: Tally[]): [string, string][] {
   const issues = (pick: (one: Tally) => Issue[], test: (issue: Issue) => boolean) => sum(counted.map((one) => pick(one).filter(test).length));
   const complete = run.outcomes.map((outcome) => outcome.review?.complete === true);
   const findings = counted.flatMap((one) => one.findings);
-  const wrong = findings.filter(isWrong);
+  // Blocking findings are counted beside each total, because a blocker that should not be one costs the most.
+  const blocking = (group: Finding[]) => `${group.length}, ${group.filter(isBlocking).length} of them blocking`;
   const clean = counted.filter((one) => one.known.length === 0);
   const used = (key: keyof Usage) => sum(run.outcomes.map((outcome) => outcome.usage[key]));
   return [
@@ -270,9 +271,10 @@ function measures(run: Run, counted: Tally[]): [string, string][] {
     ["Blocking issues found", of(issues((one) => one.found, severe), issues((one) => one.known, severe))],
     ["Blocking issues marked blocking", of(issues((one) => one.blocked, severe), issues((one) => one.known, severe))],
     ["Advice issues found", of(issues((one) => one.found, mild), issues((one) => one.known, mild))],
-    ["Findings reported", String(findings.length)],
-    ["Wrong findings", `${wrong.length}, ${wrong.filter(isBlocking).length} of them blocking`],
-    ["Findings nobody has checked", String(findings.filter(isUnchecked).length)],
+    ["Advice issues marked blocking", of(issues((one) => one.blocked, mild), issues((one) => one.known, mild))],
+    ["Findings reported", blocking(findings)],
+    ["Wrong findings", blocking(findings.filter(isWrong))],
+    ["Findings nobody has checked", blocking(findings.filter(isUnchecked))],
     ["Clean reviews with a blocking finding", of(clean.filter((one) => one.findings.some(isBlocking)).length, clean.length)],
     ["Tokens in, cached and out", `${used("input")}, ${used("cached")} and ${used("output")}`],
     ["Cost", `$${used("cost").toFixed(2)}`],

@@ -7,7 +7,7 @@ For every claim:
 3. Distinguish a problem the change causes or exposes from one that was already there.
 4. Identify the smallest missing fact that would change your decision.
 
-Judge the problem a claim points at, not how the claim words it. A claim that calls something a wrong comment may have found wrong behavior. When the code and the words about it disagree, work out what happens to a caller who relies on the words: if that caller hits a failure, the verdict is `block`. Documentation and comments that the change itself writes are part of the change. They are not a rule that makes the behavior they describe correct.
+Judge the problem a claim points at, not how the claim words it. A claim that calls something a wrong comment may have found wrong behavior. When the code and the words about it disagree, work out what happens to a caller who relies on the words: if that caller hits a failure, the verdict is `block`. Documentation and comments that the change itself writes are part of the change. They are not a rule that makes the behavior they describe correct. This applies to behavior the change adds or alters. When the behavior was already there and only the words about it are wrong, incomplete or overstated, the verdict is `advise`.
 
 Return exactly one verdict for every claim ID:
 
