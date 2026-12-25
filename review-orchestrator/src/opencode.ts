@@ -1,15 +1,14 @@
 /**
  * Run one read-only task with a schema-constrained answer on a model, through OpenCode.
  *
- * OpenCode runs inside this process through its SDK. It keeps the sign-ins and
- * API keys, so the model id alone picks the vendor.
+ * The call goes to the OpenCode service that the user's own OpenCode runs in the
+ * background. That service holds the sign-ins and API keys, so the model id
+ * alone picks the vendor and nothing is signed in separately.
  */
 
-import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-import { OpenCode } from "@opencode/sdk";
+import { OpenCode } from "@opencode/client";
+import { Service } from "@opencode/client/service";
+import { Ajv } from "ajv";
 
 /** OpenCode did not produce an answer matching the schema. */
 export class OpencodeError extends Error {}
@@ -44,91 +43,65 @@ export interface Result {
 /** The shape of {@link opencode}, so callers can be tested without a model. */
 export type Agent = (request: Request) => Promise<Result>;
 
-/**
- * The directory that holds this tool's OpenCode data, sign-ins included.
- *
- * It is separate from the OpenCode app's own data on purpose: a host that opens
- * a database resumes every unfinished session in it, so sharing the app's
- * database would run the user's own sessions inside this process.
- */
-export function dataHome(): string {
-  return join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "review-orchestrator");
-}
-
-const ANSWER = "answer";
-
 // OpenCode's defaults let a session edit files and run commands. The last
-// matching rule wins, so this leaves reading and the answer tool.
+// matching rule wins, so this leaves reading.
 const READ_ONLY = [
   { action: "*", resource: "*", effect: "deny" as const },
-  ...["read", "glob", "grep", ANSWER].map((action) => ({ action, resource: "*", effect: "allow" as const })),
+  ...["read", "glob", "grep"].map((action) => ({ action, resource: "*", effect: "allow" as const })),
 ];
+
+/** How many times the model is asked to fix an answer that does not match the schema. */
+const CORRECTIONS = 2;
 
 export async function opencode(request: Request): Promise<Result> {
   const seconds = request.timeoutSeconds ?? 600;
   const timeout = AbortSignal.timeout(seconds * 1000);
   const signal = request.signal ? AbortSignal.any([timeout, request.signal]) : timeout;
   const model = parseModel(request.model);
+  const ajv = new Ajv({ allErrors: true });
+  const matches = ajv.compile(request.schema);
 
-  const data = join(dataHome(), "opencode");
-  await mkdir(data, { recursive: true });
-
-  let output: JsonObject | undefined;
-  const host = await OpenCode.create({
-    database: { path: join(data, "opencode.db") },
-    // The reviewed repository must not be able to add plugins or tools.
-    config: { project: false },
-    plugins: [
-      {
-        id: "review-orchestrator",
-        async setup(context) {
-          // OpenCode has no schema option for a reply. A tool whose input is
-          // the schema does the same job: OpenCode validates the arguments and
-          // has the model correct them.
-          await context.tool.transform((tools) =>
-            tools.add({
-              name: ANSWER,
-              description: "Give your final answer. Call this once, when you are done.",
-              input: request.schema,
-              options: { codemode: false },
-              async execute(input) {
-                output = input as JsonObject;
-                return { content: "Recorded." };
-              },
-            }),
-          );
-        },
-      },
-    ],
-  });
   try {
-    const session = await host.sessions.create(
+    // Starts the service only when none is running, as the opencode command itself does.
+    const endpoint = await Service.ensure().catch((error: Error) => {
+      throw new OpencodeError(`cannot reach or start the OpenCode service: ${error.message}`);
+    });
+    const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) });
+    const session = await client.session.create(
       { location: { directory: request.cwd }, model, permissions: READ_ONLY },
       { signal },
     );
     try {
-      await host.sessions.prompt(
-        { sessionID: session.id, text: `${request.prompt}\n\nGive your final answer by calling the ${ANSWER} tool.` },
-        { signal },
-      );
-      await host.experimental.session.wait({ sessionID: session.id }, { signal });
-      const messages = await host.sessions.context({ sessionID: session.id });
-      if (!output) {
-        throw new OpencodeError(failure(messages) ?? `the model finished without calling the ${ANSWER} tool`);
+      // OpenCode has no schema option for a reply, so the schema travels in the
+      // prompt and the answer is checked here.
+      let text =
+        `${request.prompt}\n\nEnd your reply with your answer as one JSON object in a \`\`\`json block. ` +
+        `It must match this JSON Schema:\n${JSON.stringify(request.schema)}`;
+      for (let attempt = 0; ; attempt++) {
+        await client.session.prompt({ sessionID: session.id, text }, { signal });
+        await client.experimental.session.wait({ sessionID: session.id }, { signal });
+        const messages = await client.session.context({ sessionID: session.id });
+        const failed = failure(messages);
+        if (failed) throw new OpencodeError(failed);
+
+        const output = answer(messages);
+        if (matches(output)) {
+          const { tokens, cost } = await client.session.get({ sessionID: session.id });
+          return { output: output as JsonObject, usage: { ...tokens, cost }, raw: JSON.stringify(messages) };
+        }
+        const problem = output === undefined ? "it has no JSON object" : ajv.errorsText(matches.errors);
+        if (attempt === CORRECTIONS) throw new OpencodeError(`the model's answer does not match the schema: ${problem}`);
+        text = `Your answer was not accepted: ${problem}. Reply with the corrected JSON object in a \`\`\`json block.`;
       }
-      const { tokens, cost } = await host.sessions.get({ sessionID: session.id });
-      return { output, usage: { ...tokens, cost }, raw: JSON.stringify(messages) };
     } finally {
-      // An unfinished session left in the database would resume on the next run.
-      await host.sessions.remove({ sessionID: session.id });
+      // Removing the session also stops it when the call timed out or was cancelled.
+      await client.session.remove({ sessionID: session.id });
     }
   } catch (error) {
     if (error instanceof OpencodeError) throw error;
     if (timeout.aborted) throw new OpencodeError(`no answer within ${seconds}s`);
     if (request.signal?.aborted) throw new OpencodeError("cancelled");
     throw new OpencodeError(error instanceof Error ? error.message : JSON.stringify(error));
-  } finally {
-    await host.close();
   }
 }
 
@@ -139,13 +112,29 @@ function parseModel(model: string | undefined) {
   return { providerID: match[1]!, id: match[2]!, variant: match[3] };
 }
 
-/** The error a failed session recorded, such as an unknown model or a rejected sign-in. */
-function failure(messages: ReadonlyArray<object>): string | undefined {
+type Message = Awaited<ReturnType<ReturnType<typeof OpenCode.make>["session"]["context"]>>[number];
+
+/** The error a failed turn recorded, such as an unknown model or a rejected sign-in. */
+function failure(messages: Message[]): string | undefined {
+  const last = messages.at(-1);
+  if (last?.type !== "idle" || last.outcome === "succeeded") return undefined;
   for (const message of messages.toReversed()) {
     if ("error" in message && message.error) {
       const { type, message: text } = message.error as { type?: string; message?: string };
       return [type, text].filter(Boolean).join(": ") || JSON.stringify(message.error);
     }
   }
-  return undefined;
+  return `the session ended as ${last.outcome}`;
+}
+
+/** The JSON value in the last fenced block of the model's final message, or the whole message when it has no block. */
+function answer(messages: Message[]): unknown {
+  const final = messages.findLast((message) => message.type === "assistant");
+  const text = final?.content.map((part) => (part.type === "text" ? part.text : "")).join("") ?? "";
+  const block = [...text.matchAll(/```(?:json)?\s*\n([^]*?)```/g)].at(-1);
+  try {
+    return JSON.parse(block ? block[1]! : text);
+  } catch {
+    return undefined;
+  }
 }

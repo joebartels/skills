@@ -1,24 +1,18 @@
 # Review orchestrator
 
-A command-line tool that runs code reviews across models from several vendors. Every model is reached through [OpenCode](https://opencode.ai/docs/build/sdk/), which runs inside the tool through its SDK and holds the sign-ins and API keys. A model id of the form `provider/model` is all that selects a vendor, and `provider/model#variant` also picks a reasoning effort.
+A command-line tool that runs code reviews across models from several vendors. Every model is reached through [OpenCode](https://opencode.ai/docs/build/client): the tool is a client of the OpenCode service that already runs in the background on your machine, so it uses the sign-ins and API keys you have there. A model id of the form `provider/model` is all that selects a vendor, and `provider/model#variant` also picks a reasoning effort.
 
-It needs Node.js 24 or later, which runs the TypeScript sources directly, so there is no build step.
+It needs OpenCode 2 and Node.js 22.18 or later, which runs the TypeScript sources directly, so there is no build step.
 
 ## Set up
 
 ```sh
 cd review-orchestrator
 npm install
+opencode models
 ```
 
-The tool keeps its own OpenCode data, sign-ins included, in `~/.local/share/review-orchestrator`. Sign in there once for each provider with the OpenCode app:
-
-```sh
-XDG_DATA_HOME=~/.local/share/review-orchestrator opencode --standalone auth login
-XDG_DATA_HOME=~/.local/share/review-orchestrator opencode --standalone models
-```
-
-The second command lists the model ids those sign-ins give. The data is kept apart from the OpenCode app's own because OpenCode resumes every unfinished session in a database it opens, so sharing the app's database would run your other sessions inside this tool. Providers and models defined in your OpenCode config still apply.
+There is nothing to sign in to separately. `opencode models` lists the model ids your sign-ins give, and `opencode auth login` adds a provider. A Claude subscription appears as `claude-agent/...`, while `anthropic/...` needs an Anthropic API key.
 
 ## Check the models
 
@@ -60,9 +54,11 @@ Each model answer is saved under `steps/` in that directory, keyed by the commit
 
 ## How a call is constrained
 
-Every call runs in a session whose permissions deny everything except the `read`, `glob` and `grep` tools and one `answer` tool. OpenCode's own defaults are not read-only: a session may edit files and run commands. OpenCode config in the directory under review is ignored, so a reviewed repository cannot add plugins or tools.
+Every call runs in a session of its own whose permissions deny everything except the `read`, `glob` and `grep` tools. OpenCode's own defaults are not read-only: a session may edit files and run commands. The session is removed when the call ends, so reviews do not pile up in your session list.
 
-The answer tool's input is the JSON schema of the reply. OpenCode validates the model's arguments against it and has the model correct an answer that does not match.
+OpenCode has no schema option for a reply. The tool puts the JSON schema in the prompt, checks the answer against it, and has the model correct an answer that does not match, at most twice.
+
+A session loads the OpenCode config of the directory it runs in, as OpenCode always does. Review only repositories whose `opencode.json` and `.opencode/` you would trust in OpenCode itself.
 
 ## Develop
 
@@ -71,4 +67,4 @@ npm run check
 npm test
 ```
 
-`check` type-checks with `tsc`, and `test` uses Node's built-in runner. The tests run the real SDK against a scripted model on a local port, and the review stages against a scripted function, so they need no sign-in. The one call to a model is `opencode` in [opencode.ts](src/opencode.ts).
+`check` type-checks with `tsc`, and `test` uses Node's built-in runner. The tests of the OpenCode call start a separate OpenCode service with its own data directory and a scripted model on a local port, so they need no sign-in and do not touch your sessions. They are skipped when the `opencode` command is not installed. The review stages are tested against a scripted function. The one call to a model is `opencode` in [opencode.ts](src/opencode.ts).
