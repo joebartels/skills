@@ -37,6 +37,8 @@ export interface Case {
   repo: string;
   base: string;
   head: string;
+  /** The title of the pull request, which tells the reviewers what the change is for. */
+  title?: string;
   group: string;
   quick: boolean;
   issues: Issue[];
@@ -113,7 +115,7 @@ export async function evaluate(kase: Case, run: number, config: Config, grader: 
   let checkout: { repository: string; target: Target } | undefined;
   try {
     const repository = await fetched(kase, join(out, "repositories"));
-    checkout = { repository, target: await pin(repository, kase.base, kase.head) };
+    checkout = { repository, target: await pin(repository, kase.base, kase.head, kase.title ?? "") };
     const saved = stored(agent, join(out, "steps"), kase.head, run);
     const metered: Agent = async (request) => {
       const result = await saved(request);

@@ -42,7 +42,7 @@ node <path to>/review-orchestrator/src/bin.ts review --config <file> --base main
 
 It reviews the commits from the merge base of `--base` up to `--head`, which defaults to `HEAD`. Uncommitted edits are not part of the review, and the command fails when there is no change between the two. The stages are in [review.ts](src/review.ts), wired together as a LangGraph graph in [graph.ts](src/graph.ts):
 
-1. **Freeze.** Resolve both commits and check out the head in a temporary worktree.
+1. **Freeze.** Resolve both commits and check out the head in a temporary worktree. The reviewers get the diff and the commit messages as the author's account of the change. Lockfiles, and files that `.gitattributes` marks `linguist-generated` or `-diff`, are named but left out of the diff.
 2. **Investigate.** Each investigator reads the checkout and returns claims, each with quoted evidence.
 3. **Pool.** Code looks up every quote in the cited file, corrects its line number, and drops a claim whose quote is not there.
 4. **Verify.** The verifier, which does not see who made a claim, returns one verdict for each: `block`, `advise`, `reject`, `duplicate` or `hold`.
@@ -81,7 +81,7 @@ Each model answer is saved under `steps/` in that directory, keyed by the commit
 }
 ```
 
-`repo` is a GitHub repository, or a URL that git can fetch from. An issue with the status `confirmed` is one to find, and its `severity` is `blocking` or `advice`. The statuses `declined` and `false` mark a known wrong finding, and any other status is not scored. A case with no confirmed issue is a clean case. Other fields are ignored.
+`repo` is a GitHub repository, or a URL that git can fetch from. An issue with the status `confirmed` is one to find, and its `severity` is `blocking` or `advice`. The statuses `declined` and `false` mark a known wrong finding, and any other status is not scored. A case with no confirmed issue is a clean case. An optional `title` tells the reviewers what the change is for. Other fields are ignored.
 
 ```sh
 node src/bin.ts eval --cases <file> --grader <provider/model#variant> --config <file>...

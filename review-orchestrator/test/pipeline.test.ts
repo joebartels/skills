@@ -76,6 +76,26 @@ test("freeze pins the change and checks out its head apart from the working copy
   assert.equal(existsSync(target.worktree), false);
 });
 
+test("reviewers get the author's words, and generated files and lockfiles by name only", async () => {
+  await writeFile(join(repository, ".gitattributes"), "api.gen.js linguist-generated\n");
+  await writeFile(join(repository, "api.gen.js"), "export const generated = 1;\n");
+  await writeFile(join(repository, "package-lock.json"), '{ "lockfileVersion": 3 }\n');
+  await writeFile(join(repository, "total.js"), "export const total = () => 0;\n");
+  await git(repository, "add", ".");
+  await git(repository, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "Stop counting");
+  const { agent, requests } = scripted([], []);
+
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+  await review(target, CONFIG, agent);
+  await release(repository, target);
+
+  assert.equal(target.intent, "Stop counting");
+  assert.deepEqual(target.leftOut, ["api.gen.js", "package-lock.json"]);
+  assert.match(target.diff, /total\.js/);
+  assert.doesNotMatch(target.diff, /generated = 1|lockfileVersion/);
+  assert.match(requests[0]!.prompt, /> Stop counting[^]*leaves out[^]*- api\.gen\.js\n- package-lock\.json/);
+});
+
 test("a review sends the verifier only the claims whose evidence exists", async () => {
   const { agent, requests } = scripted([REAL, INVENTED], block);
   const target = await freeze(repository, "HEAD~1", "HEAD");

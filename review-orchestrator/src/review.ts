@@ -124,15 +124,20 @@ const DECISIONS_SCHEMA: JsonObject = {
 
 async function prompt(name: string, target: Target, extra = ""): Promise<string> {
   const instructions = await readFile(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
+  const list = (files: string[]) => files.map((file) => `- ${file}`).join("\n");
   return [
     instructions,
     "## Change under review",
     `Base commit: ${target.base}\nHead commit: ${target.head}`,
-    `Changed files:\n${target.files.map((file) => `- ${file}`).join("\n")}`,
+    ...(target.intent ? [`What the author says it does:\n\n${quoted(target.intent)}`] : []),
+    `Changed files:\n${list(target.files.filter((file) => !target.leftOut.includes(file)))}`,
+    ...(target.leftOut.length > 0 ? [`Changed files that the diff leaves out, because they are generated or lockfiles:\n${list(target.leftOut)}`] : []),
     `\`\`\`diff\n${target.diff}\`\`\``,
     extra,
   ].join("\n\n");
 }
+
+const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).join("\n");
 
 /** Asks one model for claims about the change. */
 export async function investigate(agent: Agent, target: Target, model: string): Promise<Claim[]> {
