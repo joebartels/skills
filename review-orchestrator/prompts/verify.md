@@ -7,6 +7,8 @@ For every claim:
 3. Distinguish a problem the change causes or exposes from one that was already there.
 4. Identify the smallest missing fact that would change your decision.
 
+Judge the problem a claim points at, not how the claim words it. A claim that calls something a wrong comment may have found wrong behavior. When the code and the words about it disagree, work out what happens to a caller who relies on the words: if that caller hits a failure, the verdict is `block`. Documentation and comments that the change itself writes are part of the change. They are not a rule that makes the behavior they describe correct.
+
 Return exactly one verdict for every claim ID:
 
 - `block`: the change causes a concrete failure on a path that callers can reach, opens a security hole, or adds a test or check that does not prove what it claims. The expected behavior must come from the repository's own documentation, types, tests or established behavior.

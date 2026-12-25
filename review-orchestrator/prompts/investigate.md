@@ -21,6 +21,6 @@ For every claim give:
 - `title`: one sentence naming the problem.
 - `evidence`: the lines that show it. Each item has the file path relative to the repository root, the line number at the head commit, and a quote of one to three consecutive lines copied exactly from the file. Quotes are checked mechanically, and a claim with a quote that is not in the file is discarded.
 - `trigger`: the input or condition that causes the failure, or the reader or change that the problem misleads.
-- `consequence`: what goes wrong, and for whom.
+- `consequence`: what goes wrong, and for whom. Name the worst realistic result, such as a wrong answer, a lost error, a leaked secret or a retry that never ends, not only the mismatch you saw.
 - `contrary_evidence`: the strongest safeguard you found and why it does not settle the claim.
 - `uncertainty`: what you could not establish.
