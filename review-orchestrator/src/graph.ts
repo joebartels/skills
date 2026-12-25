@@ -4,7 +4,7 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 
 import type { Config } from "./config.ts";
 import type { Agent } from "./opencode.ts";
-import { type Claim, type Decision, type DroppedClaim, investigate, pool, type PooledClaim, reconcile, type Review, verify } from "./review.ts";
+import { type Claim, type Decision, type DroppedClaim, investigate, pool, type PooledClaim, reconcile, type Review, VERDICTS, verify } from "./review.ts";
 import type { Target } from "./target.ts";
 
 const State = Annotation.Root({
@@ -15,14 +15,33 @@ const State = Annotation.Root({
   review: Annotation<Review>,
 });
 
-export async function review(target: Target, config: Config, agent: Agent): Promise<Review> {
+/** Reviews the target. `log` receives one line as each stage finishes. */
+export async function review(target: Target, config: Config, agent: Agent, log: (line: string) => void = () => {}): Promise<Review> {
+  const timed = async <Value>(role: string, model: string, call: Promise<Value[]>, describe: (values: Value[]) => string) => {
+    const start = Date.now();
+    const values = await call;
+    log(`${role} ${model}: ${describe(values)}, ${Math.round((Date.now() - start) / 1000)}s`);
+    return values;
+  };
   const graph = new StateGraph(State)
     .addNode("investigate", async () => {
-      const claims = await Promise.all(config.investigators.map((model) => investigate(agent, target, model)));
+      const claims = await Promise.all(
+        config.investigators.map((model) => timed("investigate", model, investigate(agent, target, model), (found) => `${found.length} ${found.length === 1 ? "claim" : "claims"}`)),
+      );
       return { claims: claims.flat() };
     })
-    .addNode("pool", (state) => pool(target, state.claims))
-    .addNode("verify", async (state) => ({ decisions: await verify(agent, target, state.pooled, config.verifier) }))
+    .addNode("pool", async (state) => {
+      const result = await pool(target, state.claims);
+      log(`pool: ${result.pooled.length} kept, ${result.dropped.length} dropped for evidence that was not found`);
+      return result;
+    })
+    .addNode("verify", async (state) => ({
+      decisions: await timed("verify", config.verifier, verify(agent, target, state.pooled, config.verifier), (decisions) =>
+        VERDICTS.map((verdict) => `${decisions.filter((decision) => decision.verdict === verdict).length} ${verdict}`)
+          .filter((count) => !count.startsWith("0 "))
+          .join(", ") || "no verdicts",
+      ),
+    }))
     .addNode("reconcile", (state) => ({
       review: reconcile(target, state.pooled, state.dropped, state.decisions ?? []),
     }))

@@ -1,51 +1,95 @@
 /**
- * Score review configurations against cases with known answers.
+ * Score review configs against a benchmark of changes with known issues.
  *
- * A case is a change in a git repository plus labels: the defects a review
- * should report, and the things that look like defects and are not. A model
- * matches each claim to a label. Everything after that is counting.
+ * A case is a change frozen at two commits, with the issues that people
+ * found in it. Each config reviews each case, a model matches every claim
+ * to a known issue, and everything after that is counting.
  */
 
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import type { Config } from "./config.ts";
 import { review } from "./graph.ts";
 import { type Agent, type JsonObject, OpencodeError } from "./opencode.ts";
 import type { JudgedClaim, Review } from "./review.ts";
 import { stored } from "./store.ts";
-import { freeze, git, release, type Target } from "./target.ts";
+import { git, GitError, pin, release, type Target } from "./target.ts";
 
-/** A case file is missing or malformed. */
+/** The benchmark file is missing or malformed, or no case in it was selected. */
 export class CaseError extends Error {}
 
-export interface Label {
+/** Something a person or a reviewer raised about a case. Only a confirmed issue counts as one to find. */
+export interface Issue {
   id: string;
-  /** False for something a review might report that is not a defect. */
-  defect: boolean;
-  /** The cause, where it is and what it leads to. */
   summary: string;
+  /** `confirmed`, or `declined` and `false` for a known wrong finding. Any other status is not scored. */
+  status: string;
+  severity: "blocking" | "advice";
+  file?: string;
+  line?: number;
 }
 
 export interface Case {
-  name: string;
-  /** The git repository that holds both commits: a path, or a URL to clone. */
-  repository: string;
+  id: string;
+  /** A GitHub repository as owner/name, or a URL that git can fetch from. */
+  repo: string;
   base: string;
   head: string;
-  labels: Label[];
+  group: string;
+  quick: boolean;
+  issues: Issue[];
 }
 
-/** One case as one configuration reviewed it. */
+/** Loads the cases of a benchmark file, keeping those in the group, and only the quick ones when asked. */
+export async function loadCases(path: string, select: { group?: string; quick?: boolean } = {}): Promise<Case[]> {
+  let cases: Case[];
+  try {
+    cases = (JSON.parse(await readFile(path, "utf8")) as { cases: Case[] }).cases;
+  } catch (error) {
+    throw new CaseError(`cannot read cases from ${path}: ${(error as Error).message}`);
+  }
+  const isText = (value: unknown) => typeof value === "string" && value.length > 0;
+  const isIssue = (issue: Issue) => [issue?.id, issue?.summary, issue?.status, issue?.severity].every(isText);
+  const isCase = (kase: Case) =>
+    [kase?.id, kase?.repo, kase?.base, kase?.head].every(isText) && Array.isArray(kase.issues) && kase.issues.every(isIssue);
+  if (!Array.isArray(cases)) throw new CaseError(`${path}: "cases" must be a list`);
+  const broken = cases.find((kase) => !isCase(kase));
+  if (broken) {
+    throw new CaseError(`${path}: case ${broken?.id ?? "without an id"} lacks a repo, a commit, or an issue's id, summary, status or severity`);
+  }
+  const selected = cases.filter((kase) => (!select.group || kase.group === select.group) && (!select.quick || kase.quick));
+  if (selected.length === 0) throw new CaseError(`${path}: no case matches the selection`);
+  return selected;
+}
+
+/**
+ * Returns a local repository that holds both commits of a case, fetching them when they are missing.
+ *
+ * Only the two commits are fetched, without history, so the fixes that came later are not on disk.
+ */
+async function fetched(kase: Case, cache: string): Promise<string> {
+  const repository = join(cache, kase.repo.replace(/[^\w.-]+/g, "-"));
+  if (!existsSync(repository)) await git(".", "init", "--quiet", "--bare", repository);
+  const has = (commit: string) => git(repository, "cat-file", "-e", `${commit}^{commit}`).then(() => true, () => false);
+  if (!((await has(kase.base)) && (await has(kase.head)))) {
+    const source = kase.repo.includes("://") ? kase.repo : `https://github.com/${kase.repo}.git`;
+    await git(repository, "fetch", "--quiet", "--depth=1", source, kase.base, kase.head);
+  }
+  return repository;
+}
+
+/** One review of one case by one config. */
 export interface Outcome {
   case: string;
-  /** Why there is no review, when a model failed. */
+  run: number;
+  /** Why there is no review, when a model or git failed. */
   error?: string;
   review?: Review;
-  /** The label each claim matches, by claim ID. A claim that matches no label is absent. */
+  /** The issue each claim matches, by claim ID. A claim that matches no issue is absent. */
   matches: Record<string, string>;
-  /** What the review's own model calls used. Grading is not counted. */
+  /** What the review's own model calls used. Matching is not counted. */
   usage: Usage;
 }
 
@@ -55,83 +99,39 @@ export interface Usage {
   cost: number;
 }
 
-/** Loads every `<name>.json` in a directory. A relative `repository` path is resolved against the directory. */
-export async function loadCases(directory: string): Promise<Case[]> {
-  const files = await readdir(directory).catch((error: Error) => {
-    throw new CaseError(`cannot read cases in ${directory}: ${error.message}`);
-  });
-  const names = files.filter((file) => file.endsWith(".json")).sort();
-  if (names.length === 0) throw new CaseError(`${directory} has no case files`);
-  return Promise.all(names.map((file) => loadCase(directory, file)));
-}
-
-async function loadCase(directory: string, file: string): Promise<Case> {
-  const path = join(directory, file);
-  const invalid = (problem: string) => new CaseError(`${path}: ${problem}`);
-  let parsed: Partial<Case>;
-  try {
-    parsed = JSON.parse(await readFile(path, "utf8"));
-  } catch (error) {
-    throw invalid((error as Error).message);
-  }
-  const { repository, base, head, labels } = parsed;
-  if (!isText(repository) || !isText(base) || !isText(head)) {
-    throw invalid('"repository", "base" and "head" must be text');
-  }
-  const isLabel = (label: Label) => isText(label?.id) && typeof label.defect === "boolean" && isText(label.summary);
-  if (!Array.isArray(labels) || !labels.every(isLabel)) {
-    throw invalid('"labels" must be a list of {"id", "defect", "summary"}');
-  }
-  if (new Set(labels.map((label) => label.id)).size < labels.length) throw invalid("two labels share an id");
-  return { name: basename(file, ".json"), repository: isUrl(repository) ? repository : resolve(directory, repository), base, head, labels };
-}
-
-function isText(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-const isUrl = (repository: string) => repository.includes("://");
-
-/** Returns where a case's repository is on disk. One named by URL is cloned into the cache the first time. */
-async function local(repository: string, cache: string): Promise<string> {
-  if (!isUrl(repository)) return repository;
-  const directory = join(cache, repository.replace(/[^\w.-]+/g, "-"));
-  // File contents are left out of the clone. Git fetches those of the reviewed commits when it needs them.
-  if (!existsSync(directory)) await git(".", "clone", "--quiet", "--bare", "--filter=blob:none", repository, directory);
-  return directory;
-}
-
 /**
- * Reviews one case with one configuration and matches its claims to the labels.
+ * Reviews one case with one config and matches its claims to the known issues.
  *
- * A model failure is recorded on the outcome instead of thrown, so that the
- * case counts against the configuration and the other cases still run.
- * Saved steps and cloned repositories are kept under `out`.
+ * A failure is recorded on the outcome instead of thrown, so that the case
+ * counts against the config and the other cases still run. Saved steps and
+ * fetched repositories are kept under `out`.
  */
-export async function evaluate(kase: Case, config: Config, grader: string, agent: Agent, out: string): Promise<Outcome> {
+export async function evaluate(kase: Case, run: number, config: Config, grader: string, agent: Agent, out: string): Promise<Outcome> {
   const usage: Usage = { input: 0, output: 0, cost: 0 };
-  const repository = await local(kase.repository, join(out, "repositories"));
-  const target = await freeze(repository, kase.base, kase.head);
+  let checkout: { repository: string; target: Target } | undefined;
   try {
-    const saved = stored(agent, join(out, "steps"), target.head);
+    const repository = await fetched(kase, join(out, "repositories"));
+    checkout = { repository, target: await pin(repository, kase.base, kase.head) };
+    const saved = stored(agent, join(out, "steps"), kase.head, run);
     const metered: Agent = async (request) => {
       const result = await saved(request);
       for (const key of ["input", "output", "cost"] as const) usage[key] += Number(result.usage[key]) || 0;
       return result;
     };
-    const result = await review(target, config, metered);
-    return { case: kase.name, review: result, matches: await grade(saved, target, kase.labels, result.claims, grader), usage };
+    const result = await review(checkout.target, config, metered);
+    const matches = await match(saved, checkout.target, kase.issues, result.claims, grader);
+    return { case: kase.id, run, review: result, matches, usage };
   } catch (error) {
-    if (!(error instanceof OpencodeError)) throw error;
-    return { case: kase.name, error: error.message, matches: {}, usage };
+    if (!(error instanceof OpencodeError || error instanceof GitError)) throw error;
+    return { case: kase.id, run, error: error.message, matches: {}, usage };
   } finally {
-    await release(repository, target);
+    if (checkout) await release(checkout.repository, checkout.target);
   }
 }
 
-/** Asks one model which label, if any, each claim describes. It does not see the verdicts. */
-export async function grade(agent: Agent, target: Target, labels: Label[], claims: JudgedClaim[], model: string): Promise<Record<string, string>> {
-  if (labels.length === 0 || claims.length === 0) return {};
+/** Asks one model which known issue, if any, each claim describes. It does not see the verdicts. */
+export async function match(agent: Agent, target: Target, issues: Issue[], claims: JudgedClaim[], model: string): Promise<Record<string, string>> {
+  if (issues.length === 0 || claims.length === 0) return {};
   const schema: JsonObject = {
     type: "object",
     properties: {
@@ -141,9 +141,9 @@ export async function grade(agent: Agent, target: Target, labels: Label[], claim
           type: "object",
           properties: {
             claim: { type: "string", enum: claims.map((claim) => claim.id) },
-            label: { type: "string", enum: [...labels.map((label) => label.id), ""] },
+            issue: { type: "string", enum: [...issues.map((issue) => issue.id), ""] },
           },
-          required: ["claim", "label"],
+          required: ["claim", "issue"],
           additionalProperties: false,
         },
       },
@@ -151,104 +151,138 @@ export async function grade(agent: Agent, target: Target, labels: Label[], claim
     required: ["matches"],
     additionalProperties: false,
   };
-  const shown = claims.map(({ id, title, evidence, trigger, consequence }) => ({ id, title, evidence, trigger, consequence }));
   const json = (value: unknown) => `\`\`\`json\n${JSON.stringify(value, null, 2)}\n\`\`\``;
   const prompt = [
-    await readFile(new URL("../prompts/grade.md", import.meta.url), "utf8"),
-    `## Labels\n\n${json(labels.map(({ id, summary }) => ({ id, summary })))}`,
-    `## Claims\n\n${json(shown)}`,
+    await readFile(new URL("../prompts/match.md", import.meta.url), "utf8"),
+    `## Known issues\n\n${json(issues.map(({ id, summary, file, line }) => ({ id, summary, file, line })))}`,
+    `## Claims\n\n${json(claims.map(({ id, title, evidence, trigger, consequence }) => ({ id, title, evidence, trigger, consequence })))}`,
   ].join("\n\n");
   const { matches } = (await agent({ prompt, schema, cwd: target.worktree, model })).output as {
-    matches: { claim: string; label: string }[];
+    matches: { claim: string; issue: string }[];
   };
-  return Object.fromEntries(matches.filter((match) => match.label).map((match) => [match.claim, match.label]));
+  return Object.fromEntries(matches.filter((entry) => entry.issue).map((entry) => [entry.claim, entry.issue]));
 }
 
-/** A reported finding and the labels that it, or a claim marked as its duplicate, matches. */
+/** A reported finding and the issues that it, or a claim marked as its duplicate, matches. */
 interface Finding {
   claim: JudgedClaim;
-  labels: Label[];
+  issues: Issue[];
 }
 
-/** What one outcome amounts to once its claims are counted against the case's labels. */
+/** What one outcome amounts to once its claims are counted against the case's issues. */
 interface Tally {
-  defects: Label[];
-  /** Defects that an investigator claimed, whatever the verifier then decided. */
-  found: Label[];
-  /** Defects that a finding in the report matches. */
-  reported: Label[];
+  /** The confirmed issues of the case. */
+  known: Issue[];
+  /** Confirmed issues that an investigator claimed, whatever the verifier then decided. */
+  claimed: Issue[];
+  /** Confirmed issues that a finding in the report matches. */
+  found: Issue[];
+  /** Confirmed issues that a blocking finding matches. */
+  blocked: Issue[];
   findings: Finding[];
 }
 
 function tally(kase: Case, outcome: Outcome, config: Config): Tally {
   const claims = outcome.review?.claims ?? [];
   const matched = (group: JudgedClaim[]) =>
-    kase.labels.filter((label) => group.some((claim) => outcome.matches[claim.id] === label.id));
+    kase.issues.filter((issue) => group.some((claim) => outcome.matches[claim.id] === issue.id));
   const findings = config.report
     .flatMap((verdict) => claims.filter((claim) => claim.verdict === verdict))
-    .map((claim) => ({ claim, labels: matched(claims.filter((other) => other === claim || other.duplicate_of === claim.id)) }));
-  const reported = new Set(findings.flatMap((finding) => finding.labels));
-  const defects = kase.labels.filter((label) => label.defect);
-  return { defects, found: matched(claims).filter((label) => label.defect), reported: defects.filter((label) => reported.has(label)), findings };
+    .map((claim) => ({ claim, issues: matched(claims.filter((other) => other === claim || other.duplicate_of === claim.id)) }));
+  const known = kase.issues.filter((issue) => issue.status === "confirmed");
+  const matchedBy = (group: Finding[]) => known.filter((issue) => group.some((finding) => finding.issues.includes(issue)));
+  return {
+    known,
+    claimed: matched(claims).filter((issue) => known.includes(issue)),
+    found: matchedBy(findings),
+    blocked: matchedBy(findings.filter(isBlocking)),
+    findings,
+  };
 }
 
-const isFalseAlarm = (finding: Finding) => finding.labels.length > 0 && finding.labels.every((label) => !label.defect);
-const isUnlabelled = (finding: Finding) => finding.labels.length === 0;
+const isBlocking = (finding: Finding) => finding.claim.verdict === "block";
+/** A finding is known to be wrong when it matches an issue that was declined or shown to be false. */
+const isWrong = (finding: Finding) => finding.issues.some((issue) => issue.status === "declined" || issue.status === "false");
+const isUnchecked = (finding: Finding) => finding.issues.length === 0;
 
-/** The results of one configuration over every case, in the order of the cases. */
+/** The results of one config over the selected cases. */
 export interface Run {
   name: string;
   config: Config;
   outcomes: Outcome[];
 }
 
-/** Renders the table that compares the runs, then what a person should look at in each. */
+/** One line about an outcome, for progress output. */
+export function progress(kase: Case, outcome: Outcome, config: Config): string {
+  if (outcome.error !== undefined) return `${kase.id}: failed, ${outcome.error}`;
+  const counted = tally(kase, outcome, config);
+  const status = outcome.review?.complete ? "" : ", incomplete";
+  const findings = `${counted.findings.length} ${counted.findings.length === 1 ? "finding" : "findings"}`;
+  return `${kase.id}: ${findings}, ${counted.found.length} of ${counted.known.length} known issues found${status}`;
+}
+
+/** Renders the table that compares the runs. */
 export function scorecard(cases: Case[], runs: Run[]): string {
-  const tallies = runs.map((run) => run.outcomes.map((outcome, index) => tally(cases[index]!, outcome, run.config)));
-  const columns = runs.map((run, index) => measures(run, tallies[index]!));
-  const lines = [
+  const columns = runs.map((run) => measures(run, tallies(cases, run)));
+  return [
     `| Measure | ${runs.map((run) => run.name).join(" | ")} |`,
     `|---|${runs.map(() => "---").join("|")}|`,
     ...columns[0]!.map(([measure], row) => `| ${measure} | ${columns.map((column) => column[row]![1]).join(" | ")} |`),
-  ];
-  runs.forEach((run, index) => {
-    const notes = run.outcomes.flatMap((outcome, position) => notesFor(outcome, tallies[index]![position]!));
-    if (notes.length > 0) lines.push("", `## ${run.name}`, "", ...notes.map((note) => `- ${note}`));
-  });
-  return `${lines.join("\n")}\n`;
+    "",
+  ].join("\n");
+}
+
+/** Lists, for each run, what a person should look at: failures, missed issues and unchecked findings. */
+export function details(cases: Case[], runs: Run[]): string {
+  return runs
+    .map((run) => {
+      const notes = tallies(cases, run).flatMap((counted, index) => notesFor(run.outcomes[index]!, counted));
+      return [`## ${run.name}`, "", ...(notes.length > 0 ? notes.map((note) => `- ${note}`) : ["Nothing to look at."]), ""].join("\n");
+    })
+    .join("\n");
+}
+
+function tallies(cases: Case[], run: Run): Tally[] {
+  const byId = new Map(cases.map((kase) => [kase.id, kase]));
+  return run.outcomes.map((outcome) => tally(byId.get(outcome.case)!, outcome, run.config));
 }
 
 /** The scorecard rows for one run, as pairs of measure and value. */
-function measures(run: Run, tallies: Tally[]): [string, string][] {
+function measures(run: Run, counted: Tally[]): [string, string][] {
   const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
   const of = (part: number, whole: number) => `${part} of ${whole}`;
+  const severe = (issue: Issue) => issue.severity === "blocking";
+  const mild = (issue: Issue) => !severe(issue);
+  const issues = (pick: (one: Tally) => Issue[], test: (issue: Issue) => boolean) => sum(counted.map((one) => pick(one).filter(test).length));
   const complete = run.outcomes.map((outcome) => outcome.review?.complete === true);
-  const defects = sum(tallies.map((one) => one.defects.length));
-  const findings = tallies.flatMap((one) => one.findings);
-  // A case without a defect is clean only when its review finished and reported nothing.
-  const controls = tallies.flatMap((one, index) => (one.defects.length === 0 ? [complete[index] && one.findings.length === 0] : []));
+  const findings = counted.flatMap((one) => one.findings);
+  const wrong = findings.filter(isWrong);
+  const clean = counted.filter((one) => one.known.length === 0);
   const used = (key: keyof Usage) => sum(run.outcomes.map((outcome) => outcome.usage[key]));
   return [
     ["Reviews completed", of(complete.filter(Boolean).length, complete.length)],
-    ["Defects claimed by an investigator", of(sum(tallies.map((one) => one.found.length)), defects)],
-    ["Defects reported", of(sum(tallies.map((one) => one.reported.length)), defects)],
+    ["Blocking issues claimed by an investigator", of(issues((one) => one.claimed, severe), issues((one) => one.known, severe))],
+    ["Blocking issues found", of(issues((one) => one.found, severe), issues((one) => one.known, severe))],
+    ["Blocking issues marked blocking", of(issues((one) => one.blocked, severe), issues((one) => one.known, severe))],
+    ["Advice issues found", of(issues((one) => one.found, mild), issues((one) => one.known, mild))],
     ["Findings reported", String(findings.length)],
-    ["Findings that match a non-defect", String(findings.filter(isFalseAlarm).length)],
-    ["Findings that match no label", String(findings.filter(isUnlabelled).length)],
-    ["Cases without a defect left clean", of(controls.filter(Boolean).length, controls.length)],
+    ["Wrong findings", `${wrong.length}, ${wrong.filter(isBlocking).length} of them blocking`],
+    ["Findings nobody has checked", String(findings.filter(isUnchecked).length)],
+    ["Clean reviews with a blocking finding", of(clean.filter((one) => one.findings.some(isBlocking)).length, clean.length)],
     ["Tokens in and out", `${used("input")} and ${used("output")}`],
     ["Cost", `$${used("cost").toFixed(2)}`],
   ];
 }
 
 function notesFor(outcome: Outcome, counted: Tally): string[] {
-  if (outcome.error !== undefined) return [`${outcome.case}: failed, ${outcome.error}`];
-  const named = (finding: Finding) => `${outcome.case} ${finding.claim.id}, ${finding.claim.title}`;
+  const name = outcome.run > 1 ? `${outcome.case} run ${outcome.run}` : outcome.case;
+  if (outcome.error !== undefined) return [`${name}: failed, ${outcome.error}`];
+  const titled = (finding: Finding) => `${name} ${finding.claim.id}, ${finding.claim.title}`;
   return [
-    ...(outcome.review?.complete ? [] : [`${outcome.case}: the review is incomplete`]),
-    ...counted.defects.filter((label) => !counted.found.includes(label)).map((label) => `${outcome.case}: no claim for ${label.id}`),
-    ...counted.found.filter((label) => !counted.reported.includes(label)).map((label) => `${outcome.case}: ${label.id} was claimed and not reported`),
-    ...counted.findings.filter(isFalseAlarm).map((finding) => `${named(finding)}: matches ${finding.labels.map((label) => label.id).join(", ")}, which is not a defect`),
-    ...counted.findings.filter(isUnlabelled).map((finding) => `${named(finding)}: matches no label, so judge it and add one`),
+    ...(outcome.review?.complete ? [] : [`${name}: the review is incomplete`]),
+    ...counted.known.filter((issue) => !counted.claimed.includes(issue)).map((issue) => `${name}: no claim for ${issue.id}, ${issue.summary}`),
+    ...counted.claimed.filter((issue) => !counted.found.includes(issue)).map((issue) => `${name}: ${issue.id} was claimed and not reported`),
+    ...counted.findings.filter(isWrong).map((finding) => `${titled(finding)}: matches an issue that was declined or shown to be false`),
+    ...counted.findings.filter(isUnchecked).map((finding) => `${titled(finding)}: matches no known issue, and nobody has checked it`),
   ];
 }

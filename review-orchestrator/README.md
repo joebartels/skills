@@ -40,7 +40,7 @@ Then run the review from inside the repository that holds the change:
 node <path to>/review-orchestrator/src/bin.ts review --config <file> --base main
 ```
 
-It reviews the commits from the merge base of `--base` up to `--head`, which defaults to `HEAD`. Uncommitted edits are not part of the review. The stages are in [review.ts](src/review.ts), wired together as a LangGraph graph in [graph.ts](src/graph.ts):
+It reviews the commits from the merge base of `--base` up to `--head`, which defaults to `HEAD`. Uncommitted edits are not part of the review, and the command fails when there is no change between the two. The stages are in [review.ts](src/review.ts), wired together as a LangGraph graph in [graph.ts](src/graph.ts):
 
 1. **Freeze.** Resolve both commits and check out the head in a temporary worktree.
 2. **Investigate.** Each investigator reads the checkout and returns claims, each with quoted evidence.
@@ -48,45 +48,59 @@ It reviews the commits from the merge base of `--base` up to `--head`, which def
 4. **Verify.** The verifier, which does not see who made a claim, returns one verdict for each: `block`, `advise`, `reject`, `duplicate` or `hold`.
 5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete.
 
-The command prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
+While it runs, the command prints one line per stage to standard error: the claims of each investigator, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
 
 Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Changing only the verifier reuses the saved investigation. The prompts are in [prompts/](prompts).
 
 ## Compare configs
 
-A case is a JSON file that names a change and says what a review of it should find:
+`eval` scores configs against a benchmark: a JSON file of changes, each frozen at two commits, with the issues that people found in it.
 
 ```json
 {
-  "repository": "../repositories/shop",
-  "base": "<commit>",
-  "head": "<commit>",
-  "labels": [
-    { "id": "quantity", "defect": true, "summary": "total.js stopped multiplying by quantity, so orders are undercharged." },
-    { "id": "cents", "defect": false, "summary": "Prices are integer cents, so summing them as numbers is exact." }
+  "cases": [
+    {
+      "id": "shop-12-review",
+      "repo": "<owner>/<name>",
+      "base": "<commit>",
+      "head": "<commit>",
+      "group": "tuning",
+      "quick": true,
+      "issues": [
+        {
+          "id": "r1",
+          "summary": "Totals no longer multiply by quantity, so orders are undercharged.",
+          "status": "confirmed",
+          "severity": "blocking",
+          "file": "total.js",
+          "line": 3
+        }
+      ]
+    }
   ]
 }
 ```
 
-`repository` is a git repository that holds both commits: a path, relative to the case file's directory, or a URL, which is cloned once into the output directory. Other fields, such as where a label comes from, are ignored. A label with `"defect": true` is something the review should report, and one with `"defect": false` is something that looks like a defect and is not. A case with no defect measures false alarms.
+`repo` is a GitHub repository, or a URL that git can fetch from. An issue with the status `confirmed` is one to find, and its `severity` is `blocking` or `advice`. The statuses `declined` and `false` mark a known wrong finding, and any other status is not scored. A case with no confirmed issue is a clean case. Other fields are ignored.
 
 ```sh
-node src/bin.ts eval --cases cases --grader <provider/model#variant> --config <file>...
+node src/bin.ts eval --cases <file> --grader <provider/model#variant> --config <file>...
 ```
 
-[cases/](cases) holds changes to public Go projects. Each one with a defect is a commit that a later commit of the project names as the cause of a bug, and the label says what that later commit fixed. The cases without a defect are those fixes.
+`--quick` and `--group <name>` select cases, and `--runs <count>` reviews each case several times, because one case can give different findings each time. Tune prompts and configs on one group, and keep another to confirm a finished change.
 
-Each config reviews every case in the directory. The grader model then matches each claim to a label without seeing the verdicts, and code counts the rest. The scorecard has one column per config:
+Each config reviews every selected case. The command fetches only the two commits of a case, so later fixes are not on disk. The grader model then matches each claim to a known issue without seeing verdicts or statuses, and code counts the rest. The scorecard has one column per config:
 
 - reviews completed
-- defects that an investigator claimed, and defects that reached the report
-- findings reported, how many match a non-defect, and how many match no label
-- cases without a defect that were left clean
+- blocking issues that an investigator claimed, that reached the report, and that the report marked blocking
+- advice issues found
+- findings reported, how many are known to be wrong, and how many nobody has checked
+- clean reviews with a blocking finding
 - tokens and cost of the reviews
 
-Below the table, each config lists what to look at: defects nobody claimed, defects the verifier lost, false alarms, and findings that match no label. Judge such a finding once and add a label for it, so that later runs count it. Use the same grader for every config you compare.
+A finding that matches no known issue is unchecked, not wrong. The command prints one line per review while it runs, then the scorecard. It writes the scorecard to `eval.md` with a list of missed issues and unchecked findings, and every review to `eval.json`. Both go to `results/` beside the cases file, or to `--out`, next to the saved steps and the fetched commits. A rerun replays the saved steps, so adding a config calls models only for what is new. Use the same grader for every config you compare. The command exits 1 when any review failed, and a failed review still counts against its config.
 
-The scorecard is written to `results/` in the cases directory, or to `--out`, next to the saved steps and the cloned repositories. A rerun replays them, so adding a config calls models only for what is new. The command exits 1 when a model failed in any case. A failed case still counts against its config.
+A commit that is already in `results/repositories/` is not fetched again, so one that is on no branch can be fetched there from a bundle first.
 
 ## How a call is constrained
 

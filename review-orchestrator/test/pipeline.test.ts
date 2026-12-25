@@ -145,6 +145,30 @@ test("the review command prints the report and saves it in the git directory", a
   assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
 });
 
+test("the review command reports each stage as it finishes, apart from the report", async (context) => {
+  const { errors } = await runReview(context, scripted([REAL, INVENTED], block).agent);
+
+  assert.match(errors, new RegExp([
+    "^reviewing [0-9a-f]{12}\\.\\.[0-9a-f]{12}: 1 file changed",
+    "investigate fake/finder#high: 2 claims, \\d+s",
+    "pool: 1 kept, 1 dropped for evidence that was not found",
+    "verify fake/judge: 1 block, \\d+s$",
+  ].join("\n")));
+});
+
+test("the review command refuses a change with nothing in it", async (context) => {
+  const { agent, requests } = scripted([REAL], block);
+  await writeFile(join(repository, ".git", "config.json"), JSON.stringify(CONFIG));
+  const error = context.mock.method(console, "error", () => {});
+
+  const status = await main(["review", "--config", ".git/config.json", "--base", "main"], agent);
+
+  assert.equal(status, 1);
+  assert.match(error.mock.calls[0]!.arguments[0], /^error: nothing to review: HEAD \([0-9a-f]{12}\) has no changes since main/);
+  assert.equal(requests.length, 0);
+  assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
+});
+
 test("the review command fails when a claim is left without a verdict", async (context) => {
   const { status, output } = await runReview(context, scripted([REAL], []).agent);
 
@@ -160,7 +184,7 @@ test("the review command reports a model failure and removes its checkout", asyn
   const { status, errors } = await runReview(context, failing);
 
   assert.equal(status, 1);
-  assert.equal(errors, "error: provider.auth: Invalid API key");
+  assert.match(errors, /\nerror: provider.auth: Invalid API key$/);
   assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
 });
 

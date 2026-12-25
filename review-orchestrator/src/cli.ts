@@ -1,10 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 
 import { ConfigError, loadConfig } from "./config.ts";
-import { CaseError, evaluate, loadCases, type Run, scorecard } from "./eval.ts";
+import { CaseError, details, evaluate, loadCases, progress, type Run, scorecard } from "./eval.ts";
 import { review } from "./graph.ts";
 import { type Agent, opencode, OpencodeError } from "./opencode.ts";
 import { answered, passed, probe, type Report } from "./probe.ts";
@@ -24,6 +24,9 @@ interface EvalFlags {
   cases: string;
   config: string[];
   grader: string;
+  group?: string;
+  quick?: boolean;
+  runs: number;
   out?: string;
   timeout: number;
 }
@@ -67,8 +70,14 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
       const out = resolve(flags.out ?? join(gitDirectory, "review-orchestrator"));
       const target = await freeze(repository, flags.base, flags.head);
       try {
+        const [base, head] = [target.base.slice(0, 12), target.head.slice(0, 12)];
+        if (target.files.length === 0) {
+          // Without this, a review of nothing would read as a clean review.
+          throw new GitError(`nothing to review: ${flags.head} (${head}) has no changes since ${flags.base} (${base}). Check out the branch to review, or name it with --head. Uncommitted edits are not reviewed.`);
+        }
+        console.error(`reviewing ${base}..${head}: ${target.files.length} ${target.files.length === 1 ? "file" : "files"} changed`);
         const bounded: Agent = (request) => agent({ ...request, timeoutSeconds: flags.timeout, signal: interrupt.signal });
-        const result = await review(target, config, stored(bounded, join(out, "steps"), target.head));
+        const result = await review(target, config, stored(bounded, join(out, "steps"), target.head), console.error);
         const markdown = render(result, config.report);
         await mkdir(out, { recursive: true });
         await writeFile(join(out, "review.json"), `${JSON.stringify(result, null, 2)}\n`);
@@ -81,30 +90,37 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
     });
   program
     .command("eval")
-    .description("score one or more configs against cases with known answers")
-    .requiredOption("--cases <dir>", "directory of case files")
+    .description("score one or more configs against a benchmark of changes with known issues")
+    .requiredOption("--cases <file>", "benchmark file that lists the cases")
     .requiredOption("--config <file...>", "config files to compare")
-    .requiredOption("--grader <model>", "model that matches claims to the cases' labels")
-    .option("--out <dir>", "where the scorecard, saved steps and cloned repositories go (default: results in the cases directory)")
+    .requiredOption("--grader <model>", "model that matches claims to the known issues")
+    .option("--group <name>", "only the cases of this group, such as tuning")
+    .option("--quick", "only the cases marked quick")
+    .option("--runs <count>", "times to review each case, since one case can give different findings each time", wholeNumber, 1)
+    .option("--out <dir>", "where results, saved steps and fetched repositories go (default: results beside the cases file)")
     .option("--timeout <seconds>", "seconds to wait for each model", parseFloat, 1800)
     .action(async (flags: EvalFlags) => {
-      const cases = await loadCases(flags.cases);
-      const out = resolve(flags.out ?? join(flags.cases, "results"));
+      const cases = await loadCases(flags.cases, flags);
+      const out = resolve(flags.out ?? join(dirname(flags.cases), "results"));
       const bounded: Agent = (request) => agent({ ...request, timeoutSeconds: flags.timeout, signal: interrupt.signal });
       const runs: Run[] = await Promise.all(
         flags.config.map(async (file) => ({ name: basename(file, ".json"), config: await loadConfig(file), outcomes: [] })),
       );
       for (const run of runs) {
         for (const kase of cases) {
-          run.outcomes.push(await evaluate(kase, run.config, flags.grader, bounded, out));
-          if (interrupt.signal.aborted) throw new OpencodeError("cancelled");
+          for (let repeat = 1; repeat <= flags.runs; repeat++) {
+            const outcome = await evaluate(kase, repeat, run.config, flags.grader, bounded, out);
+            if (interrupt.signal.aborted) throw new OpencodeError("cancelled");
+            run.outcomes.push(outcome);
+            console.error(`${run.name} ${progress(kase, outcome, run.config)}`);
+          }
         }
       }
-      const markdown = scorecard(cases, runs);
+      const table = scorecard(cases, runs);
       await mkdir(out, { recursive: true });
       await writeFile(join(out, "eval.json"), `${JSON.stringify(runs, null, 2)}\n`);
-      await writeFile(join(out, "eval.md"), markdown);
-      console.log(markdown);
+      await writeFile(join(out, "eval.md"), `${table}\n${details(cases, runs)}`);
+      console.log(`${table}\nMissed issues and unchecked findings are listed in ${join(out, "eval.md")}`);
       if (runs.some((run) => run.outcomes.some((outcome) => outcome.error !== undefined))) status = 1;
     });
   try {
@@ -117,6 +133,12 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
     process.off("SIGINT", onInterrupt);
   }
   return status;
+}
+
+function wholeNumber(value: string): number {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1) throw new InvalidArgumentError("It must be a whole number of at least 1.");
+  return number;
 }
 
 function format(model: string, report: Report): string {

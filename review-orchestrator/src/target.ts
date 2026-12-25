@@ -30,9 +30,14 @@ export async function git(repository: string, ...args: string[]): Promise<string
   }
 }
 
+/** Freezes the change that `head` adds to `base`, counted from where the two refs diverged. */
 export async function freeze(repository: string, base: string, head: string): Promise<Target> {
   const headCommit = (await git(repository, "rev-parse", "--verify", `${head}^{commit}`)).trim();
-  const baseCommit = (await git(repository, "merge-base", base, headCommit)).trim();
+  return pin(repository, (await git(repository, "merge-base", base, headCommit)).trim(), headCommit);
+}
+
+/** Freezes the change between two exact commits. */
+export async function pin(repository: string, baseCommit: string, headCommit: string): Promise<Target> {
   const files = (await git(repository, "diff", "--name-only", baseCommit, headCommit)).split("\n").filter(Boolean);
   const diff = await git(repository, "diff", baseCommit, headCommit);
   const worktree = await mkdtemp(join(tmpdir(), "review-orchestrator-"));
