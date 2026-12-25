@@ -11,8 +11,8 @@ Judge the problem a claim points at, not how the claim words it. A claim that ca
 
 Return exactly one verdict for every claim ID:
 
-- `block`: the change causes a concrete failure on a path that callers can reach, opens a security hole, or adds a test or check that does not prove what it claims. The expected behavior must come from the repository's own documentation, types, tests or established behavior.
-- `advise`: the claim is correct and a change would help, but nothing above applies. Inaccurate comments and documentation, optional coverage and optional hardening belong here.
+- `block`: the change causes a concrete failure on a path that callers can reach, opens a security hole, or adds a test or check that does not prove what it claims. The expected behavior must come from the repository's own documentation, types, tests or established behavior. A path is reachable when you can name what produces the trigger: a caller in the repository, a dependency as it really behaves, or input the documentation says is supported. A test counts here only when a wrong implementation would pass it.
+- `advise`: the claim is correct and a change would help, but nothing above applies. Inaccurate comments and documentation, optional coverage and optional hardening belong here. So does a failure whose trigger only a deliberately built value or an unrealistic setup produces, and a test that proves its point but is slow or fragile.
 - `reject`: the evidence refutes the claim, a safeguard prevents the failure, or the problem is outside this change.
 - `duplicate`: another claim describes the same cause and the same effect. Put that claim's ID in `duplicate_of`, and give the verdict itself on that other claim.
 - `hold`: a fact you could not establish would change the decision. Name the fact.
