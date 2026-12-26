@@ -5,7 +5,6 @@ import type { JudgedClaim, Review, Verdict } from "./review.ts";
 export function render(review: Review, report: Verdict[]): string {
   const withVerdict = (verdict: JudgedClaim["verdict"]) => review.claims.filter((claim) => claim.verdict === verdict);
   const findings = report.flatMap(withVerdict);
-  const unresolved = [...withVerdict("hold"), ...withVerdict("unverified")];
 
   const lines = [
     `# Review of ${review.head.slice(0, 12)}`,
@@ -15,10 +14,6 @@ export function render(review: Review, report: Verdict[]): string {
     lines.push(`Part of this review is missing, because a model failed:\n\n${review.failures.map((failure) => `- ${failure}`).join("\n")}`);
   }
   for (const claim of findings) lines.push(section(claim, review));
-  if (unresolved.length > 0) {
-    lines.push("## Unresolved", "These claims were neither confirmed nor refuted, so this review is incomplete.");
-    for (const claim of unresolved) lines.push(section(claim, review));
-  }
   return `${lines.join("\n\n")}\n`;
 }
 

@@ -14,15 +14,14 @@ import { type Agent, OpencodeError, type Request } from "../src/opencode.ts";
 import { stored } from "../src/store.ts";
 import { freeze, git, release } from "../src/target.ts";
 
-const CONFIG = { investigators: ["fake/finder#high"], verifier: "fake/judge", report: ["block" as const, "advise" as const], prepare: [] };
+const CONFIG = { reviewers: ["fake/reviewer#high"], report: ["block" as const, "advise" as const], prepare: [] };
 
 const REAL = {
   title: "Totals ignore quantity",
   evidence: [{ file: "total.js", line: 1, quote: "sum += item.price;" }],
   trigger: "an item with quantity 2",
   consequence: "the customer is undercharged",
-  contrary_evidence: "none",
-  uncertainty: "none",
+  severity: "blocking",
 };
 const INVENTED = { ...REAL, title: "Totals are rounded", evidence: [{ file: "total.js", line: 1, quote: "Math.round(sum)" }] };
 
@@ -48,18 +47,15 @@ afterEach(async () => {
   await rm(repository, { recursive: true, force: true });
 });
 
-/** Answers investigators with claims and the verifier with verdicts, and records what it was asked. */
-function scripted(claims: object[], verdicts: object[]) {
+/** Answers every reviewer with the same claims, and records what it was asked. */
+function scripted(claims: object[]) {
   const requests: Request[] = [];
   const agent: Agent = async (request) => {
     requests.push(request);
-    const output = "claims" in (request.schema.properties as object) ? { claims } : { verdicts };
-    return { output, usage: {}, raw: "" };
+    return { output: { claims }, usage: {}, raw: "" };
   };
   return { agent, requests };
 }
-
-const block = [{ claim: "C1", verdict: "block", duplicate_of: "", reason: "The loop dropped the quantity." }];
 
 test("freeze pins the change and checks out its head apart from the working copy", async () => {
   await writeFile(join(repository, "total.js"), "uncommitted edit\n");
@@ -83,7 +79,7 @@ test("reviewers get the author's words, and generated files and lockfiles by nam
   await writeFile(join(repository, "total.js"), "export const total = () => 0;\n");
   await git(repository, "add", ".");
   await git(repository, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "Stop counting");
-  const { agent, requests } = scripted([], []);
+  const { agent, requests } = scripted([]);
 
   const target = await freeze(repository, "HEAD~1", "HEAD");
   await review(target, CONFIG, agent);
@@ -97,7 +93,7 @@ test("reviewers get the author's words, and generated files and lockfiles by nam
 });
 
 test("the review command runs the config's commands in the checkout and tells the models", async (context) => {
-  const { agent, requests } = scripted([REAL], block);
+  const { agent, requests } = scripted([REAL]);
   const fetched: boolean[] = [];
   const watching: Agent = (request) => {
     fetched.push(existsSync(join(request.cwd, "deps.txt")));
@@ -107,13 +103,13 @@ test("the review command runs the config's commands in the checkout and tells th
   const { status } = await runReview(context, watching, { ...CONFIG, prepare: ["echo fetched > deps.txt"] });
 
   assert.equal(status, 0);
-  assert.deepEqual(fetched, [true, true]);
+  assert.deepEqual(fetched, [true]);
   assert.equal(existsSync(join(repository, "deps.txt")), false);
   for (const request of requests) assert.match(request.prompt, /These commands were run in the checkout[^]*\n- echo fetched > deps\.txt/);
 });
 
 test("the review command fails and removes its checkout when a command of the config fails", async (context) => {
-  const { agent, requests } = scripted([REAL], block);
+  const { agent, requests } = scripted([REAL]);
 
   const { status, errors } = await runReview(context, agent, { ...CONFIG, prepare: ["echo no network >&2; exit 3"] });
 
@@ -123,8 +119,8 @@ test("the review command fails and removes its checkout when a command of the co
   assert.deepEqual((await git(repository, "worktree", "list", "--porcelain")).match(/^worktree /gm)?.length, 1);
 });
 
-test("a review sends the verifier only the claims whose evidence exists", async () => {
-  const { agent, requests } = scripted([REAL, INVENTED], block);
+test("a review keeps only the claims whose evidence exists", async () => {
+  const { agent, requests } = scripted([REAL, INVENTED]);
   const target = await freeze(repository, "HEAD~1", "HEAD");
 
   const result = await review(target, CONFIG, agent);
@@ -133,35 +129,33 @@ test("a review sends the verifier only the claims whose evidence exists", async 
   assert.equal(result.complete, true);
   assert.deepEqual(result.claims.map((claim) => [claim.id, claim.verdict, claim.evidence[0]!.line]), [["C1", "block", 3]]);
   assert.deepEqual(result.dropped.map((claim) => claim.title), ["Totals are rounded"]);
-  assert.deepEqual(requests.map((request) => request.model), ["fake/finder#high", "fake/judge"]);
+  assert.deepEqual(requests.map((request) => request.model), ["fake/reviewer#high"]);
   assert.equal(requests[0]!.cwd, target.worktree);
   assert.match(requests[0]!.prompt, /Head commit: [0-9a-f]{40}[^]*\+  for \(const item of items\) sum \+= item\.price;/);
-  assert.match(requests[1]!.prompt, /"id": "C1"/);
-  assert.doesNotMatch(requests[1]!.prompt, /Totals are rounded/);
 });
 
-test("a review keeps what one investigator found when another fails, and is incomplete", async () => {
-  const { agent } = scripted([REAL], block);
+test("a review keeps what one reviewer found when another fails, and is incomplete", async () => {
+  const { agent } = scripted([REAL]);
   const flaky: Agent = async (request) => {
     if (request.model === "fake/broken") throw new OpencodeError("provider.rate-limit: slow down");
     return agent(request);
   };
   const target = await freeze(repository, "HEAD~1", "HEAD");
 
-  const result = await review(target, { ...CONFIG, investigators: ["fake/finder#high", "fake/broken"] }, flaky);
+  const result = await review(target, { ...CONFIG, reviewers: ["fake/reviewer#high", "fake/broken"] }, flaky);
   await release(repository, target);
 
   assert.deepEqual(result.claims.map((claim) => claim.verdict), ["block"]);
-  assert.deepEqual(result.failures, ["investigate fake/broken: provider.rate-limit: slow down"]);
+  assert.deepEqual(result.failures, ["review fake/broken: provider.rate-limit: slow down"]);
   assert.equal(result.complete, false);
-  assert.match(render(result, CONFIG.report), /Incomplete: 1 finding[^]*Part of this review is missing, because a model failed:\n\n- investigate fake\/broken/);
+  assert.match(render(result, CONFIG.report), /Incomplete: 1 finding[^]*Part of this review is missing, because a model failed:\n\n- review fake\/broken/);
 });
 
-test("a review with no surviving claim does not call the verifier", async () => {
-  const { agent, requests } = scripted([INVENTED], []);
+test("a review with no surviving claim does not call the validator", async () => {
+  const { agent, requests } = scripted([INVENTED]);
   const target = await freeze(repository, "HEAD~1", "HEAD");
 
-  const result = await review(target, CONFIG, agent);
+  const result = await review(target, { ...CONFIG, validator: "fake/validator" }, agent);
   await release(repository, target);
 
   assert.equal(result.complete, true);
@@ -183,7 +177,7 @@ test("a second run replays the saved steps without calling a model", async () =>
     }
   };
 
-  const first = await run(scripted([REAL], block).agent);
+  const first = await run(scripted([REAL]).agent);
   const second = await run(noModel);
 
   assert.deepEqual(second, first);
@@ -199,7 +193,7 @@ async function runReview(context: TestContext, agent: Agent, config: object = CO
 }
 
 test("the review command prints the report and saves it in the git directory", async (context) => {
-  const { status, output } = await runReview(context, scripted([REAL], block).agent);
+  const { status, output } = await runReview(context, scripted([REAL]).agent);
 
   assert.equal(status, 0);
   assert.match(output, /Complete: 1 finding from 1 claims/);
@@ -211,18 +205,18 @@ test("the review command prints the report and saves it in the git directory", a
 });
 
 test("the review command reports each stage as it finishes, apart from the report", async (context) => {
-  const { errors } = await runReview(context, scripted([REAL, INVENTED], block).agent);
+  const { errors } = await runReview(context, scripted([REAL, INVENTED]).agent);
 
   assert.match(errors, new RegExp([
     "^reviewing [0-9a-f]{12}\\.\\.[0-9a-f]{12}: 1 file changed",
-    "investigate fake/finder#high: 2 claims, \\d+s",
+    "review fake/reviewer#high: 2 claims, \\d+s",
     "pool: 1 kept, 1 dropped for evidence that was not found",
-    "verify fake/judge: 1 block, \\d+s$",
+    "merge: 1 block$",
   ].join("\n")));
 });
 
 test("the review command refuses a change with nothing in it", async (context) => {
-  const { agent, requests } = scripted([REAL], block);
+  const { agent, requests } = scripted([REAL]);
   await writeFile(join(repository, ".git", "config.json"), JSON.stringify(CONFIG));
   const error = context.mock.method(console, "error", () => {});
 
@@ -232,13 +226,6 @@ test("the review command refuses a change with nothing in it", async (context) =
   assert.match(error.mock.calls[0]!.arguments[0], /^error: nothing to review: HEAD \([0-9a-f]{12}\) has no changes since main/);
   assert.equal(requests.length, 0);
   assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
-});
-
-test("the review command fails when a claim is left without a verdict", async (context) => {
-  const { status, output } = await runReview(context, scripted([REAL], []).agent);
-
-  assert.equal(status, 1);
-  assert.match(output, /Incomplete: 0 findings/);
 });
 
 test("the review command reports a model failure and removes its checkout", async (context) => {
@@ -253,12 +240,12 @@ test("the review command reports a model failure and removes its checkout", asyn
   assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
 });
 
-test("reviewers rate their own claims and no verifier is called", async (context) => {
+test("what two reviewers report at one place becomes one finding", async (context) => {
   const requests: Request[] = [];
   const agent: Agent = async (request) => {
     requests.push(request);
     const severity = request.model === "fake/strict" ? "blocking" : "advice";
-    return { output: { claims: [{ title: REAL.title, evidence: REAL.evidence, trigger: REAL.trigger, consequence: REAL.consequence, severity }] }, usage: {}, raw: "" };
+    return { output: { claims: [{ ...REAL, severity }] }, usage: {}, raw: "" };
   };
 
   const { status, output, errors } = await runReview(context, agent, { reviewers: ["fake/mild", "fake/strict"] });
@@ -272,13 +259,12 @@ test("reviewers rate their own claims and no verifier is called", async (context
 
 test("a validator drops findings without seeing who raised them or how they were rated", async (context) => {
   const requests: Request[] = [];
-  const rated = (claim: typeof REAL, severity: string) => ({ title: claim.title, evidence: claim.evidence, trigger: claim.trigger, consequence: claim.consequence, severity });
   const nit = { ...REAL, title: "The sum starts at zero", evidence: [{ file: "total.js", line: 2, quote: "let sum = 0;" }] };
   const agent: Agent = async (request) => {
     requests.push(request);
     const output =
       request.model === "fake/reviewer"
-        ? { claims: [rated(REAL, "blocking"), rated(nit, "blocking")] }
+        ? { claims: [REAL, nit] }
         : { verdicts: [{ claim: "C2", keep: false, reason: "Zero is the right start." }, { claim: "C9", keep: false, reason: "No such finding." }] };
     return { output, usage: {}, raw: "" };
   };
@@ -295,23 +281,9 @@ test("a validator drops findings without seeing who raised them or how they were
   assert.doesNotMatch(output, /The sum starts at zero/);
 });
 
-test("the review command explains a validator without reviewers", async (context) => {
-  const { status, errors } = await runReview(context, scripted([], []).agent, { investigators: ["fake/finder"], verifier: "fake/judge", validator: "fake/validator" });
+test("the review command explains a config that still names investigators", async (context) => {
+  const { status, errors } = await runReview(context, scripted([]).agent, { investigators: ["fake/finder"], verifier: "fake/judge" });
 
   assert.equal(status, 1);
-  assert.match(errors, /"validator" goes with "reviewers"/);
-});
-
-test("the review command explains a config that names both reviewers and a verifier", async (context) => {
-  const { status, errors } = await runReview(context, scripted([], []).agent, { reviewers: ["fake/finder"], verifier: "fake/judge" });
-
-  assert.equal(status, 1);
-  assert.match(errors, /give either "reviewers", or "investigators" and "verifier"/);
-});
-
-test("the review command explains a config without a verifier", async (context) => {
-  const { status, errors } = await runReview(context, scripted([], []).agent, { investigators: ["fake/finder"] });
-
-  assert.equal(status, 1);
-  assert.match(errors, /"verifier" must be a model id/);
+  assert.match(errors, /"investigators" and "verifier" are no longer roles\. Name the models under "reviewers"/);
 });

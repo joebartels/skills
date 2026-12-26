@@ -16,8 +16,7 @@ const QUANTITY = {
   evidence: [{ file: "total.js", line: 3, quote: "sum += item.price;" }],
   trigger: "an item with quantity 2",
   consequence: "the customer is undercharged",
-  contrary_evidence: "none",
-  uncertainty: "none",
+  severity: "blocking",
 };
 const FLOATS = { ...QUANTITY, title: "Prices are summed as floats", evidence: [{ file: "total.js", line: 2, quote: "let sum = 0;" }] };
 const NAMING = { ...QUANTITY, title: "The name sum is vague", evidence: [{ file: "total.js", line: 2, quote: "let sum = 0;" }] };
@@ -52,16 +51,17 @@ beforeEach(async () => {
       { id: "harmless", repo, base: broken, head: harmless, group: "held_back", quick: false, issues: [] },
     ],
   };
-  await writeFile(join(directory, "careful.json"), JSON.stringify({ investigators: ["fake/finder"], verifier: "fake/careful" }));
-  await writeFile(join(directory, "lax.json"), JSON.stringify({ investigators: ["fake/finder"], verifier: "fake/lax" }));
+  await writeFile(join(directory, "careful.json"), JSON.stringify({ reviewers: ["fake/reviewer"], validator: "fake/careful" }));
+  await writeFile(join(directory, "lax.json"), JSON.stringify({ reviewers: ["fake/reviewer"] }));
 });
 
 afterEach(() => rm(directory, { recursive: true, force: true }));
 
 /**
- * Plays every role. The investigator claims the issue, a known wrong finding and a nit in the
- * broken case, in that order, and a nit in the harmless one. The careful verifier blocks only
- * the issue, and the lax one blocks everything. The matcher knows which claim is which.
+ * Plays every role. The reviewer claims the issue, a known wrong finding and a nit in the
+ * broken case, in that order, and a nit in the harmless one, and rates them all blocking. The
+ * careful config has a validator that keeps only the issue, and the lax config has none. The
+ * matcher knows which claim is which.
  */
 function scripted() {
   const requests: Request[] = [];
@@ -74,8 +74,7 @@ function scripted() {
     if ("claims" in properties) {
       output = { claims: harmless ? [NAMING] : [QUANTITY, FLOATS, NAMING] };
     } else if ("verdicts" in properties) {
-      const blocked = (id: string) => request.model === "fake/lax" || (id === "C1" && !harmless);
-      output = { verdicts: ids.map((id) => ({ claim: id, verdict: blocked(id) ? "block" : "reject", duplicate_of: "", reason: "checked" })) };
+      output = { verdicts: ids.map((id) => ({ claim: id, keep: id === "C1" && !harmless, reason: "checked" })) };
     } else {
       output = { matches: ids.map((id) => ({ claim: id, issue: { C1: "quantity", C2: "floats" }[id] ?? "" })) };
     }
@@ -113,7 +112,7 @@ test("the scorecard compares configs on issues found, wrong findings, clean case
   assert.deepEqual(rows, {
     "Measure": ["careful", "lax"],
     "Reviews completed": ["2 of 2", "2 of 2"],
-    "Blocking issues claimed by an investigator": ["1 of 1", "1 of 1"],
+    "Blocking issues claimed by a reviewer": ["1 of 1", "1 of 1"],
     "Blocking issues found": ["1 of 1", "1 of 1"],
     "Blocking issues marked blocking": ["1 of 1", "1 of 1"],
     "Advice issues found": ["0 of 0", "0 of 0"],
@@ -122,8 +121,8 @@ test("the scorecard compares configs on issues found, wrong findings, clean case
     "Wrong findings": ["0, 0 of them blocking", "1, 1 of them blocking"],
     "Findings nobody has checked": ["0, 0 of them blocking", "2, 2 of them blocking"],
     "Clean reviews with a blocking finding": ["0 of 1", "1 of 1"],
-    "Tokens in, cached and out": ["400, 4000 and 40", "400, 4000 and 40"],
-    "Cost": ["$1.00", "$1.00"],
+    "Tokens in, cached and out": ["400, 4000 and 40", "200, 2000 and 20"],
+    "Cost": ["$1.00", "$0.50"],
   });
   assert.equal(errors, [
     "careful broken: 1 finding, 1 of 1 known issues found",
@@ -149,18 +148,18 @@ test("the matcher sees the known issues and the claims without statuses or verdi
   assert.doesNotMatch(matching[0]!.prompt, /"verdict"|"status"|"severity"/);
 });
 
-test("an issue the verifier rejects or downgrades shows in its own row", async (context) => {
+test("an issue the validator drops, or a reviewer rates advice, shows in its own row", async (context) => {
   const { agent } = scripted();
-  const verdicts = (verdict: string): Agent => async (request) => {
+  const changing = (key: "verdicts" | "claims", change: object): Agent => async (request) => {
     const result = await agent(request);
-    const changed = (result.output.verdicts as object[] | undefined)?.map((entry) => ({ ...entry, verdict }));
-    return changed ? { ...result, output: { verdicts: changed } } : result;
+    const changed = (result.output[key] as object[] | undefined)?.map((entry) => ({ ...entry, ...change }));
+    return changed ? { ...result, output: { [key]: changed } } : result;
   };
 
-  const rejected = await runEval(context, verdicts("reject"), ["--config", "careful.json", "--out", "rejected"]);
-  const advised = await runEval(context, verdicts("advise"), ["--config", "careful.json", "--out", "advised"]);
+  const rejected = await runEval(context, changing("verdicts", { keep: false }), ["--config", "careful.json", "--out", "rejected"]);
+  const advised = await runEval(context, changing("claims", { severity: "advice" }), ["--config", "careful.json", "--out", "advised"]);
 
-  assert.deepEqual(rejected.rows["Blocking issues claimed by an investigator"], ["1 of 1"]);
+  assert.deepEqual(rejected.rows["Blocking issues claimed by a reviewer"], ["1 of 1"]);
   assert.deepEqual(rejected.rows["Blocking issues found"], ["0 of 1"]);
   assert.match(await readFile(join(directory, "rejected", "eval.md"), "utf8"), /- broken: quantity was claimed and not reported/);
   assert.deepEqual(advised.rows["Blocking issues found"], ["1 of 1"]);

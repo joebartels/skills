@@ -24,26 +24,17 @@ The probe makes one small call per model in an empty temporary directory. It ask
 
 ## Review a change
 
-Name the model for each role in a JSON file:
-
-```json
-{
-  "investigators": ["<provider/model#variant>"],
-  "verifier": "<provider/model#variant>",
-  "report": ["block", "advise"]
-}
-```
-
-Or leave the verifier out and let each model rate its own claims:
+Name the models in a JSON file:
 
 ```json
 {
   "reviewers": ["<provider/model#variant>", "<provider/model#variant>"],
-  "validator": "<provider/model#variant>"
+  "validator": "<provider/model#variant>",
+  "report": ["block", "advise"]
 }
 ```
 
-The validator is optional. It reads the reviewers' findings and drops the ones that are not worth the author's time.
+Each reviewer reviews the whole change on its own, and reviewers from different vendors find different problems. The validator is optional. It reads the reviewers' findings and drops the ones that are not worth the author's time.
 
 The models read only the checkout. To let them read the sources of dependencies too, add commands that fetch them into the checkout:
 
@@ -62,16 +53,16 @@ node <path to>/review-orchestrator/src/bin.ts review --config <file> --base main
 It reviews the commits from the merge base of `--base` up to `--head`, which defaults to `HEAD`. Uncommitted edits are not part of the review, and the command fails when there is no change between the two. The stages are in [review.ts](src/review.ts), wired together as a LangGraph graph in [graph.ts](src/graph.ts):
 
 1. **Freeze.** Resolve both commits and check out the head in a temporary worktree. The reviewers get the diff and the commit messages as the author's account of the change. Lockfiles, and files that `.gitattributes` marks `linguist-generated` or `-diff`, are named but left out of the diff.
-2. **Investigate.** Each investigator reads the checkout and returns claims, each with quoted evidence.
+2. **Review.** Each reviewer reads the checkout and returns claims, each with quoted evidence and its own rating, `blocking` or `advice`.
 3. **Pool.** Code looks up every quote in the cited file, corrects its line number, and drops a claim whose quote is not there.
-4. **Verify.** The verifier, which does not see who made a claim, returns one verdict for each: `block`, `advise`, `reject`, `duplicate` or `hold`.
-5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete. So does an investigator that fails, while the claims of the others are kept.
+4. **Merge.** Code turns the ratings into verdicts. Claims that different reviewers anchor in one file within three lines of each other become one finding, which blocks when any of them does, and the others are marked `duplicate`.
+5. **Validate.** With a validator, one model sees the findings without their ratings or their reviewers. It can only drop a finding, which becomes `reject`, and one it does not mention stands.
 
-With `reviewers`, steps 2 and 4 change. Each reviewer rates its own claims `blocking` or `advice`, and code merges them: claims that different reviewers anchor in one file within three lines of each other become one finding, which blocks when any of them does. The validator then sees the findings without their ratings or their reviewers. It can only drop a finding, and one it does not mention stands.
+A reviewer that fails makes the review incomplete, while the claims of the others are kept.
 
-While it runs, the command prints one line per stage to standard error: the claims of each investigator, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
+While it runs, the command prints one line per stage to standard error: the claims of each reviewer, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
 
-Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Changing only the verifier reuses the saved investigation. The prompts are in [prompts/](prompts): `investigate.md` and `verify.md` for the two roles, and `review.md` and `validate.md` for reviewers and their validator.
+Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Adding or changing the validator reuses the saved reviews. The prompts are in [prompts/](prompts).
 
 ## Compare configs
 
@@ -113,7 +104,7 @@ node src/bin.ts eval --cases <file> --grader <provider/model#variant> --config <
 Each config reviews every selected case. The command fetches only the two commits of a case, so later fixes are not on disk. The grader model then matches each claim to a known issue without seeing verdicts or statuses, and code counts the rest. The scorecard has one column per config:
 
 - reviews completed
-- blocking issues that an investigator claimed, that reached the report, and that the report marked blocking
+- blocking issues that a reviewer claimed, that reached the report, and that the report marked blocking
 - advice issues found, and how many of them were marked blocking
 - findings reported, how many are known to be wrong, and how many nobody has checked, each with its count of blocking findings
 - clean reviews with a blocking finding

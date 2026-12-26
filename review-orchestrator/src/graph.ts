@@ -4,16 +4,15 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 
 import type { Config } from "./config.ts";
 import { type Agent, OpencodeError } from "./opencode.ts";
-import { type Claim, type Decision, type DroppedClaim, investigate, merge, pool, type PooledClaim, rate, reconcile, type Review, validate, VERDICTS, verify } from "./review.ts";
+import { type Claim, type DroppedClaim, inspect, type JudgedClaim, merge, pool, type PooledClaim, type Review, validate, VERDICTS } from "./review.ts";
 import type { Target } from "./target.ts";
 
 const State = Annotation.Root({
   claims: Annotation<Claim[]>,
   pooled: Annotation<PooledClaim[]>,
   dropped: Annotation<DroppedClaim[]>,
-  decisions: Annotation<Decision[]>,
+  judged: Annotation<JudgedClaim[]>,
   failures: Annotation<string[]>,
-  review: Annotation<Review>,
 });
 
 /** Reviews the target. `log` receives one line as each stage finishes. */
@@ -24,40 +23,20 @@ export async function review(target: Target, config: Config, agent: Agent, log: 
     log(`${role} ${model}: ${describe(values)}, ${Math.round((Date.now() - start) / 1000)}s`);
     return values;
   };
-  const tally = (decisions: Decision[]) =>
-    VERDICTS.map((verdict) => `${decisions.filter((decision) => decision.verdict === verdict).length} ${verdict}`)
+  const tally = (claims: JudgedClaim[]) =>
+    VERDICTS.map((verdict) => `${claims.filter((claim) => claim.verdict === verdict).length} ${verdict}`)
       .filter((count) => !count.startsWith("0 "))
-      .join(", ") || "no verdicts";
-  // Reviewers rate their own claims, code merges them and a validator may drop some. Investigators leave the rating to the verifier.
-  const { role, models, ask, judge } =
-    "reviewers" in config
-      ? {
-          role: "review",
-          models: config.reviewers,
-          ask: rate,
-          judge: async (claims: PooledClaim[]) => {
-            const decisions = merge(claims);
-            log(`merge: ${tally(decisions)}`);
-            if (!config.validator) return decisions;
-            return timed("validate", config.validator, validate(agent, target, claims, decisions, config.validator), tally);
-          },
-        }
-      : {
-          role: "investigate",
-          models: config.investigators,
-          ask: investigate,
-          judge: (claims: PooledClaim[]) => timed("verify", config.verifier, verify(agent, target, claims, config.verifier), tally),
-        };
+      .join(", ") || "no claims";
   const graph = new StateGraph(State)
-    .addNode("investigate", async () => {
+    .addNode("inspect", async () => {
       const results = await Promise.allSettled(
-        models.map((model) => timed(role, model, ask(agent, target, model), (found) => `${found.length} ${found.length === 1 ? "claim" : "claims"}`)),
+        config.reviewers.map((model) => timed("review", model, inspect(agent, target, model), (found) => `${found.length} ${found.length === 1 ? "claim" : "claims"}`)),
       );
-      // One model failing does not discard what the others found. The review is then incomplete.
+      // One reviewer failing does not discard what the others found. The review is then incomplete.
       const failures = results.flatMap((result, index) => {
         if (result.status === "fulfilled") return [];
         if (!(result.reason instanceof OpencodeError) || results.every((other) => other.status === "rejected")) throw result.reason;
-        return [`${role} ${models[index]}: ${result.reason.message}`];
+        return [`review ${config.reviewers[index]}: ${result.reason.message}`];
       });
       failures.forEach((failure) => log(`failed ${failure}`));
       return { claims: results.flatMap((result) => (result.status === "fulfilled" ? result.value : [])), failures };
@@ -67,16 +46,19 @@ export async function review(target: Target, config: Config, agent: Agent, log: 
       log(`pool: ${result.pooled.length} kept, ${result.dropped.length} dropped for evidence that was not found`);
       return result;
     })
-    .addNode("judge", async (state) => ({ decisions: await judge(state.pooled) }))
-    .addNode("reconcile", (state) => ({
-      review: reconcile(target, state.pooled, state.dropped, state.decisions ?? [], state.failures),
-    }))
-    .addEdge(START, "investigate")
-    .addEdge("investigate", "pool")
-    // With no claim to judge, the verifier is not called.
-    .addConditionalEdges("pool", (state) => (state.pooled.length > 0 ? "judge" : "reconcile"), ["judge", "reconcile"])
-    .addEdge("judge", "reconcile")
-    .addEdge("reconcile", END)
+    .addNode("merge", async (state) => {
+      const judged = merge(state.pooled);
+      log(`merge: ${tally(judged)}`);
+      // The validator is optional, and is not called when there is nothing to validate.
+      const { validator } = config;
+      if (!validator || judged.length === 0) return { judged };
+      return { judged: await timed("validate", validator, validate(agent, target, judged, validator), tally) };
+    })
+    .addEdge(START, "inspect")
+    .addEdge("inspect", "pool")
+    .addEdge("pool", "merge")
+    .addEdge("merge", END)
     .compile();
-  return (await graph.invoke({})).review;
+  const { judged, dropped, failures } = await graph.invoke({});
+  return { base: target.base, head: target.head, complete: failures.length === 0, claims: judged, dropped, failures };
 }

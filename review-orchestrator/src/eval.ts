@@ -178,7 +178,7 @@ interface Finding {
 interface Tally {
   /** The confirmed issues of the case. */
   known: Issue[];
-  /** Confirmed issues that an investigator claimed, whatever the verifier then decided. */
+  /** Confirmed issues that a reviewer claimed, whether or not a validator then dropped the claim. */
   claimed: Issue[];
   /** Confirmed issues that a finding in the report matches. */
   found: Issue[];
@@ -267,7 +267,7 @@ function measures(run: Run, counted: Tally[]): [string, string][] {
   const used = (key: keyof Usage) => sum(run.outcomes.map((outcome) => outcome.usage[key]));
   return [
     ["Reviews completed", of(complete.filter(Boolean).length, complete.length)],
-    ["Blocking issues claimed by an investigator", of(issues((one) => one.claimed, severe), issues((one) => one.known, severe))],
+    ["Blocking issues claimed by a reviewer", of(issues((one) => one.claimed, severe), issues((one) => one.known, severe))],
     ["Blocking issues found", of(issues((one) => one.found, severe), issues((one) => one.known, severe))],
     ["Blocking issues marked blocking", of(issues((one) => one.blocked, severe), issues((one) => one.known, severe))],
     ["Advice issues found", of(issues((one) => one.found, mild), issues((one) => one.known, mild))],
