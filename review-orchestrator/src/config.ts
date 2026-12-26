@@ -10,11 +10,12 @@ export class ConfigError extends Error {}
 /**
  * Model ids of the form provider/model#variant, for one of two ways to judge a claim.
  *
- * Reviewers each review the change and rate their own claims. Investigators
- * each raise claims for the verifier to rate, and a verifier from a different
+ * Reviewers each review the change and rate their own claims, and an optional
+ * validator drops the ones not worth the author's time. Investigators each
+ * raise claims for the verifier to rate, and a verifier from a different
  * vendor gives a more independent check.
  */
-type Roles = { reviewers: string[] } | { investigators: string[]; verifier: string };
+type Roles = { reviewers: string[]; validator?: string } | { investigators: string[]; verifier: string };
 
 export type Config = Roles & {
   /** The verdicts shown as findings in the report. */
@@ -38,14 +39,16 @@ export async function loadConfig(path: string): Promise<Config> {
   return { ...roles(path, config), report, prepare };
 }
 
-function roles(path: string, { reviewers, investigators, verifier }: Record<string, unknown>): Roles {
+function roles(path: string, { reviewers, validator, investigators, verifier }: Record<string, unknown>): Roles {
   if (reviewers !== undefined) {
     if (investigators !== undefined || verifier !== undefined) {
       throw new ConfigError(`${path}: give either "reviewers", or "investigators" and "verifier"`);
     }
     if (!isModels(reviewers)) throw new ConfigError(`${path}: "reviewers" must be a list of at least one model id`);
-    return { reviewers };
+    if (validator !== undefined && !isText(validator)) throw new ConfigError(`${path}: "validator" must be a model id`);
+    return validator === undefined ? { reviewers } : { reviewers, validator };
   }
+  if (validator !== undefined) throw new ConfigError(`${path}: "validator" goes with "reviewers"`);
   if (!isModels(investigators)) throw new ConfigError(`${path}: "investigators" must be a list of at least one model id`);
   if (!isText(verifier)) throw new ConfigError(`${path}: "verifier" must be a model id`);
   return { investigators, verifier };

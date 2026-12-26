@@ -4,7 +4,7 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 
 import type { Config } from "./config.ts";
 import { type Agent, OpencodeError } from "./opencode.ts";
-import { type Claim, type Decision, type DroppedClaim, investigate, merge, pool, type PooledClaim, rate, reconcile, type Review, VERDICTS, verify } from "./review.ts";
+import { type Claim, type Decision, type DroppedClaim, investigate, merge, pool, type PooledClaim, rate, reconcile, type Review, validate, VERDICTS, verify } from "./review.ts";
 import type { Target } from "./target.ts";
 
 const State = Annotation.Root({
@@ -28,17 +28,18 @@ export async function review(target: Target, config: Config, agent: Agent, log: 
     VERDICTS.map((verdict) => `${decisions.filter((decision) => decision.verdict === verdict).length} ${verdict}`)
       .filter((count) => !count.startsWith("0 "))
       .join(", ") || "no verdicts";
-  // Reviewers rate their own claims and code merges them. Investigators leave the rating to the verifier.
+  // Reviewers rate their own claims, code merges them and a validator may drop some. Investigators leave the rating to the verifier.
   const { role, models, ask, judge } =
     "reviewers" in config
       ? {
           role: "review",
           models: config.reviewers,
           ask: rate,
-          judge: (claims: PooledClaim[]) => {
+          judge: async (claims: PooledClaim[]) => {
             const decisions = merge(claims);
             log(`merge: ${tally(decisions)}`);
-            return decisions;
+            if (!config.validator) return decisions;
+            return timed("validate", config.validator, validate(agent, target, claims, decisions, config.validator), tally);
           },
         }
       : {

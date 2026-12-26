@@ -7,7 +7,8 @@
  *
  * A claim is judged in one of two ways. Investigators hand their claims to a
  * verifier, or reviewers rate their own and code merges the ones that land
- * on the same place.
+ * on the same place. A validator can then drop the reviewers' findings that
+ * are not worth the author's time.
  */
 
 import { readFile } from "node:fs/promises";
@@ -136,6 +137,23 @@ const DECISIONS_SCHEMA: JsonObject = {
   additionalProperties: false,
 };
 
+const VALIDATION_SCHEMA: JsonObject = {
+  type: "object",
+  properties: {
+    verdicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { claim: text, keep: { type: "boolean" }, reason: text },
+        required: ["claim", "keep", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["verdicts"],
+  additionalProperties: false,
+};
+
 async function prompt(name: string, target: Target, extra = ""): Promise<string> {
   const instructions = await readFile(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
   const list = (files: string[]) => files.map((file) => `- ${file}`).join("\n");
@@ -245,6 +263,29 @@ export function merge(claims: PooledClaim[], near = 3): Decision[] {
     { claim: lead.id, verdict: blocking(lead) ? "block" : "advise", duplicate_of: "", reason: rated(lead) },
     ...rest.map((member): Decision => ({ claim: member.id, verdict: "duplicate", duplicate_of: lead.id, reason: `${rated(member)} Anchored at the same place as ${lead.id}.` })),
   ]);
+}
+
+/**
+ * Asks one model which of the reviewers' findings are not worth the author's time, and rejects those.
+ *
+ * The validator sees neither who raised a finding nor how it was rated. It can only drop: a finding
+ * it keeps, or does not mention, stands as its reviewer rated it.
+ */
+export async function validate(agent: Agent, target: Target, claims: PooledClaim[], decisions: Decision[], model: string): Promise<Decision[]> {
+  const standing = new Set(decisions.filter((decision) => decision.verdict !== "duplicate").map((decision) => decision.claim));
+  const findings = claims.filter((claim) => standing.has(claim.id)).map(({ id, title, evidence, trigger, consequence }) => ({ id, title, evidence, trigger, consequence }));
+  const request = {
+    prompt: await prompt("validate", target, `## Findings\n\n\`\`\`json\n${JSON.stringify(findings, null, 2)}\n\`\`\``),
+    schema: VALIDATION_SCHEMA,
+    cwd: target.worktree,
+    model,
+  };
+  const verdicts = (await agent(request)).output.verdicts as { claim: string; keep: boolean; reason: string }[];
+  const dropped = new Map(verdicts.filter((verdict) => !verdict.keep).map((verdict) => [verdict.claim, verdict.reason]));
+  return decisions.map((decision) => {
+    const reason = dropped.get(decision.claim);
+    return reason === undefined || !standing.has(decision.claim) ? decision : { ...decision, verdict: "reject", reason: `${reason} ${decision.reason}` };
+  });
 }
 
 /** Attaches each claim's verdict and decides whether the review is complete. */
