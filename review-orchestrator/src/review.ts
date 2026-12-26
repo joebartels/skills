@@ -9,7 +9,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 
-import { type Agent, type JsonObject, OpencodeError } from "./opencode.ts";
+import type { Agent, JsonObject } from "./opencode.ts";
 import type { Target } from "./target.ts";
 
 export interface Evidence {
@@ -105,15 +105,22 @@ const CLAIMS_SCHEMA: JsonObject = {
   additionalProperties: false,
 };
 
-const DECISION_SCHEMA: JsonObject = {
+const DECISIONS_SCHEMA: JsonObject = {
   type: "object",
-  properties: { verdict: { type: "string", enum: VERDICTS }, duplicate_of: text, reason: text },
-  required: ["verdict", "duplicate_of", "reason"],
+  properties: {
+    verdicts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { claim: text, verdict: { type: "string", enum: VERDICTS }, duplicate_of: text, reason: text },
+        required: ["claim", "verdict", "duplicate_of", "reason"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["verdicts"],
   additionalProperties: false,
 };
-
-/** How many claims are verified at the same time. */
-const VERIFIERS = 4;
 
 async function prompt(name: string, target: Target, extra = ""): Promise<string> {
   const instructions = await readFile(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
@@ -181,34 +188,15 @@ async function locate(worktree: string, evidence: Evidence): Promise<Evidence> {
   return { ...evidence, line: nearest.number };
 }
 
-/**
- * Asks the verifier for a verdict on every claim, one claim per call.
- *
- * Judged together, each claim gets a few seconds and its verdict shifts with
- * the claims beside it. A call that fails leaves its claim without a verdict
- * and is named in `failures`.
- */
-export async function verify(agent: Agent, target: Target, claims: PooledClaim[], model: string): Promise<{ decisions: Decision[]; failures: string[] }> {
-  const decisions: Decision[] = [];
-  const failures: string[] = [];
-  const judge = async (claim: PooledClaim, index: number) => {
-    // Only an earlier claim can be the original of a duplicate, so two claims cannot point at each other.
-    const earlier = claims.slice(0, index).map((other) => `- ${other.id}, ${other.evidence[0]!.file}:${other.evidence[0]!.line}: ${other.title}`);
-    const extra = [`## Claim to judge\n\n\`\`\`json\n${JSON.stringify(claim, null, 2)}\n\`\`\``, ...(earlier.length > 0 ? [`## Earlier claims\n\n${earlier.join("\n")}`] : [])];
-    try {
-      const { output } = await agent({ prompt: await prompt("verify", target, extra.join("\n\n")), schema: DECISION_SCHEMA, cwd: target.worktree, model });
-      decisions.push({ claim: claim.id, ...(output as Omit<Decision, "claim">) });
-    } catch (error) {
-      if (!(error instanceof OpencodeError)) throw error;
-      failures.push(`verify ${claim.id}: ${error.message}`);
-    }
+/** Asks one model for a verdict on every pooled claim. */
+export async function verify(agent: Agent, target: Target, claims: PooledClaim[], model: string): Promise<Decision[]> {
+  const request = {
+    prompt: await prompt("verify", target, `## Claims\n\n\`\`\`json\n${JSON.stringify(claims, null, 2)}\n\`\`\``),
+    schema: DECISIONS_SCHEMA,
+    cwd: target.worktree,
+    model,
   };
-  const waiting = claims.map((claim, index) => () => judge(claim, index));
-  const worker = async () => {
-    for (let next = waiting.shift(); next; next = waiting.shift()) await next();
-  };
-  await Promise.all(Array.from({ length: VERIFIERS }, worker));
-  return { decisions, failures };
+  return (await agent(request)).output.verdicts as Decision[];
 }
 
 /** Attaches each claim's verdict and decides whether the review is complete. */
@@ -219,14 +207,9 @@ export function reconcile(target: Target, pooled: PooledClaim[], dropped: Droppe
     if (!decision) return { ...claim, verdict: "unverified", reason: "The verifier returned no verdict for this claim." };
     if (decision.verdict !== "duplicate") return { ...claim, verdict: decision.verdict, reason: decision.reason };
 
-    // A duplicate has to lead to a claim that carries a verdict of its own, directly or through other duplicates.
-    const seen = new Set([claim.id]);
-    let original = decided.get(decision.duplicate_of);
-    while (original?.verdict === "duplicate" && !seen.has(original.claim)) {
-      seen.add(original.claim);
-      original = decided.get(original.duplicate_of);
-    }
-    if (!original || original.verdict === "duplicate") {
+    // A duplicate has to point at a claim that carries a verdict of its own.
+    const original = decided.get(decision.duplicate_of);
+    if (!original || original.verdict === "duplicate" || original.claim === claim.id) {
       return { ...claim, verdict: "unverified", reason: `Marked a duplicate of ${decision.duplicate_of || "nothing"}, which is not a judged claim.` };
     }
     return { ...claim, verdict: "duplicate", duplicate_of: original.claim, reason: decision.reason };

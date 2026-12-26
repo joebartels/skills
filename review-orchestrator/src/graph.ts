@@ -18,11 +18,11 @@ const State = Annotation.Root({
 
 /** Reviews the target. `log` receives one line as each stage finishes. */
 export async function review(target: Target, config: Config, agent: Agent, log: (line: string) => void = () => {}): Promise<Review> {
-  const timed = async <Value>(role: string, model: string, call: Promise<Value>, describe: (value: Value) => string) => {
+  const timed = async <Value>(role: string, model: string, call: Promise<Value[]>, describe: (values: Value[]) => string) => {
     const start = Date.now();
-    const value = await call;
-    log(`${role} ${model}: ${describe(value)}, ${Math.round((Date.now() - start) / 1000)}s`);
-    return value;
+    const values = await call;
+    log(`${role} ${model}: ${describe(values)}, ${Math.round((Date.now() - start) / 1000)}s`);
+    return values;
   };
   const graph = new StateGraph(State)
     .addNode("investigate", async () => {
@@ -43,15 +43,13 @@ export async function review(target: Target, config: Config, agent: Agent, log: 
       log(`pool: ${result.pooled.length} kept, ${result.dropped.length} dropped for evidence that was not found`);
       return result;
     })
-    .addNode("verify", async (state) => {
-      const { decisions, failures } = await timed("verify", config.verifier, verify(agent, target, state.pooled, config.verifier), (result) =>
-        VERDICTS.map((verdict) => `${result.decisions.filter((decision) => decision.verdict === verdict).length} ${verdict}`)
+    .addNode("verify", async (state) => ({
+      decisions: await timed("verify", config.verifier, verify(agent, target, state.pooled, config.verifier), (decisions) =>
+        VERDICTS.map((verdict) => `${decisions.filter((decision) => decision.verdict === verdict).length} ${verdict}`)
           .filter((count) => !count.startsWith("0 "))
           .join(", ") || "no verdicts",
-      );
-      failures.forEach((failure) => log(`failed ${failure}`));
-      return { decisions, failures: [...state.failures, ...failures] };
-    })
+      ),
+    }))
     .addNode("reconcile", (state) => ({
       review: reconcile(target, state.pooled, state.dropped, state.decisions ?? [], state.failures),
     }))

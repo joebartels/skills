@@ -73,9 +73,9 @@ function scripted() {
     let output: JsonObject;
     if ("claims" in properties) {
       output = { claims: harmless ? [NAMING] : [QUANTITY, FLOATS, NAMING] };
-    } else if ("verdict" in properties) {
-      const blocked = request.model === "fake/lax" || (ids[0] === "C1" && !harmless);
-      output = { verdict: blocked ? "block" : "reject", duplicate_of: "", reason: "checked" };
+    } else if ("verdicts" in properties) {
+      const blocked = (id: string) => request.model === "fake/lax" || (id === "C1" && !harmless);
+      output = { verdicts: ids.map((id) => ({ claim: id, verdict: blocked(id) ? "block" : "reject", duplicate_of: "", reason: "checked" })) };
     } else {
       output = { matches: ids.map((id) => ({ claim: id, issue: { C1: "quantity", C2: "floats" }[id] ?? "" })) };
     }
@@ -122,8 +122,8 @@ test("the scorecard compares configs on issues found, wrong findings, clean case
     "Wrong findings": ["0, 0 of them blocking", "1, 1 of them blocking"],
     "Findings nobody has checked": ["0, 0 of them blocking", "2, 2 of them blocking"],
     "Clean reviews with a blocking finding": ["0 of 1", "1 of 1"],
-    "Tokens in, cached and out": ["600, 6000 and 60", "600, 6000 and 60"],
-    "Cost": ["$1.50", "$1.50"],
+    "Tokens in, cached and out": ["400, 4000 and 40", "400, 4000 and 40"],
+    "Cost": ["$1.00", "$1.00"],
   });
   assert.equal(errors, [
     "careful broken: 1 finding, 1 of 1 known issues found",
@@ -153,7 +153,8 @@ test("an issue the verifier rejects or downgrades shows in its own row", async (
   const { agent } = scripted();
   const verdicts = (verdict: string): Agent => async (request) => {
     const result = await agent(request);
-    return "verdict" in result.output ? { ...result, output: { ...result.output, verdict } } : result;
+    const changed = (result.output.verdicts as object[] | undefined)?.map((entry) => ({ ...entry, verdict }));
+    return changed ? { ...result, output: { verdicts: changed } } : result;
   };
 
   const rejected = await runEval(context, verdicts("reject"), ["--config", "careful.json", "--out", "rejected"]);
