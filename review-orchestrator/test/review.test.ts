@@ -1,4 +1,4 @@
-// The stages that need no model: pooling, reconciling and rendering.
+// The stages that need no model: pooling, merging, reconciling and rendering.
 
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
 import { render } from "../src/report.ts";
-import { type Claim, type Decision, pool, type PooledClaim, reconcile } from "../src/review.ts";
+import { type Claim, type Decision, merge, pool, type PooledClaim, reconcile } from "../src/review.ts";
 import type { Target } from "../src/target.ts";
 
 const SOURCE = `export function total(items) {
@@ -83,6 +83,33 @@ test("a review is complete when every claim has a verdict", () => {
   assert.equal(review.complete, true);
   assert.deepEqual(review.claims.map((judged) => judged.verdict), ["block", "reject", "duplicate"]);
   assert.equal(review.claims[2]!.duplicate_of, "C1");
+});
+
+function rated(id: string, line: number, severity: Claim["severity"], by: string, file = "src/total.js"): PooledClaim {
+  return { title: id, evidence: [{ file, line, quote: "" }], trigger: "", consequence: "", severity, by, id };
+}
+
+test("merge takes what two reviewers anchor at one place as one finding, which blocks when either does", () => {
+  const claims = [rated("C1", 4, "advice", "fake/a"), rated("C2", 6, "blocking", "fake/b")];
+
+  const review = reconcile(target, claims, [], merge(claims));
+
+  assert.equal(review.complete, true);
+  assert.deepEqual(review.claims.map((judged) => [judged.verdict, judged.duplicate_of]), [["duplicate", "C2"], ["block", undefined]]);
+  assert.equal(review.claims[1]!.reason, "Rated blocking by fake/b.");
+});
+
+test("merge keeps apart claims of one reviewer, claims in other files and claims more than three lines away", () => {
+  const claims = [
+    rated("C1", 4, "advice", "fake/a"),
+    rated("C2", 5, "advice", "fake/a"),
+    rated("C3", 4, "blocking", "fake/b", "src/tax.js"),
+    rated("C4", 9, "advice", "fake/b"),
+  ];
+
+  const verdicts = Object.fromEntries(merge(claims).map((decision) => [decision.claim, decision.verdict]));
+
+  assert.deepEqual(verdicts, { C1: "advise", C2: "advise", C3: "block", C4: "advise" });
 });
 
 test("a review is incomplete when the verifier skips a claim", () => {

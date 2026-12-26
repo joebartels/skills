@@ -253,6 +253,30 @@ test("the review command reports a model failure and removes its checkout", asyn
   assert.equal((await git(repository, "worktree", "list")).trim().split("\n").length, 1);
 });
 
+test("reviewers rate their own claims and no verifier is called", async (context) => {
+  const requests: Request[] = [];
+  const agent: Agent = async (request) => {
+    requests.push(request);
+    const severity = request.model === "fake/strict" ? "blocking" : "advice";
+    return { output: { claims: [{ title: REAL.title, evidence: REAL.evidence, trigger: REAL.trigger, consequence: REAL.consequence, severity }] }, usage: {}, raw: "" };
+  };
+
+  const { status, output, errors } = await runReview(context, agent, { reviewers: ["fake/mild", "fake/strict"] });
+
+  assert.equal(status, 0);
+  assert.deepEqual(requests.map((request) => request.model), ["fake/mild", "fake/strict"]);
+  for (const request of requests) assert.match(request.prompt, /Rate each claim yourself/);
+  assert.match(errors, /merge: 1 block, 1 duplicate/);
+  assert.match(output, /Complete: 1 finding from 2 claims[^]*## C2 · block · Totals ignore quantity[^]*Rated blocking by fake\/strict\.[^]*Also reported as C1\./);
+});
+
+test("the review command explains a config that names both reviewers and a verifier", async (context) => {
+  const { status, errors } = await runReview(context, scripted([], []).agent, { reviewers: ["fake/finder"], verifier: "fake/judge" });
+
+  assert.equal(status, 1);
+  assert.match(errors, /give either "reviewers", or "investigators" and "verifier"/);
+});
+
 test("the review command explains a config without a verifier", async (context) => {
   const { status, errors } = await runReview(context, scripted([], []).agent, { investigators: ["fake/finder"] });
 

@@ -34,6 +34,12 @@ Name the model for each role in a JSON file:
 }
 ```
 
+Or leave the verifier out and let each model rate its own claims:
+
+```json
+{ "reviewers": ["<provider/model#variant>", "<provider/model#variant>"] }
+```
+
 The models read only the checkout. To let them read the sources of dependencies too, add commands that fetch them into the checkout:
 
 ```json
@@ -56,9 +62,11 @@ It reviews the commits from the merge base of `--base` up to `--head`, which def
 4. **Verify.** The verifier, which does not see who made a claim, returns one verdict for each: `block`, `advise`, `reject`, `duplicate` or `hold`.
 5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete. So does an investigator that fails, while the claims of the others are kept.
 
+With `reviewers`, steps 2 and 4 change. Each reviewer rates its own claims `blocking` or `advice`, and code merges them: claims that different reviewers anchor in one file within three lines of each other become one finding, which blocks when any of them does.
+
 While it runs, the command prints one line per stage to standard error: the claims of each investigator, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
 
-Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Changing only the verifier reuses the saved investigation. The prompts are in [prompts/](prompts).
+Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Changing only the verifier reuses the saved investigation. The prompts are in [prompts/](prompts): `investigate.md` and `verify.md` for the two roles, and `review.md` for reviewers.
 
 ## Compare configs
 

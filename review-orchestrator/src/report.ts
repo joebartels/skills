@@ -38,7 +38,7 @@ function section(claim: JudgedClaim, review: Review): string {
     ...claim.evidence.map((item) => `\`${item.file}:${item.line}\`\n\n${quote(item.quote)}`),
     `**Trigger.** ${claim.trigger}`,
     `**Consequence.** ${claim.consequence}`,
-    `**Verifier.** ${claim.reason}`,
+    `**Verdict.** ${claim.reason}`,
     ...(duplicates.length > 0 ? [`Also reported as ${duplicates.join(", ")}.`] : []),
   ].join("\n\n");
 }

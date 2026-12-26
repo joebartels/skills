@@ -4,6 +4,10 @@
  * Models propose claims and judge them. Everything with an exact answer is
  * code: whether a quote exists, whether every claim got a verdict, and what
  * the verdicts add up to.
+ *
+ * A claim is judged in one of two ways. Investigators hand their claims to a
+ * verifier, or reviewers rate their own and code merges the ones that land
+ * on the same place.
  */
 
 import { readFile } from "node:fs/promises";
@@ -20,14 +24,21 @@ export interface Evidence {
   quote: string;
 }
 
-/** What an investigator reports. */
+export const SEVERITIES = ["blocking", "advice"] as const;
+
+/** A problem that a model reports in the change. */
 export interface Claim {
   title: string;
+  /** The first item is where the claim is anchored. */
   evidence: Evidence[];
   trigger: string;
   consequence: string;
-  contrary_evidence: string;
-  uncertainty: string;
+  /** From an investigator, for the verifier. */
+  contrary_evidence?: string;
+  uncertainty?: string;
+  /** From a reviewer, which rates its own claim. `by` is the reviewer's model. */
+  severity?: (typeof SEVERITIES)[number];
+  by?: string;
 }
 
 /** A claim whose evidence exists at the head commit. */
@@ -43,7 +54,7 @@ export interface DroppedClaim extends Claim {
 export const VERDICTS = ["block", "advise", "reject", "duplicate", "hold"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-/** What the verifier returns for one claim. */
+/** The verdict on one claim, from the verifier or from merging the reviewers' own ratings. */
 export interface Decision {
   claim: string;
   verdict: Verdict;
@@ -72,7 +83,8 @@ export interface Review {
 
 const text = { type: "string" };
 
-const CLAIMS_SCHEMA: JsonObject = {
+/** The schema of a list of claims, each with the given fields beside the ones every claim has. */
+const claimsSchema = (fields: JsonObject): JsonObject => ({
   type: "object",
   properties: {
     claims: {
@@ -93,17 +105,19 @@ const CLAIMS_SCHEMA: JsonObject = {
           },
           trigger: text,
           consequence: text,
-          contrary_evidence: text,
-          uncertainty: text,
+          ...fields,
         },
-        required: ["title", "evidence", "trigger", "consequence", "contrary_evidence", "uncertainty"],
+        required: ["title", "evidence", "trigger", "consequence", ...Object.keys(fields)],
         additionalProperties: false,
       },
     },
   },
   required: ["claims"],
   additionalProperties: false,
-};
+});
+
+const CLAIMS_SCHEMA = claimsSchema({ contrary_evidence: text, uncertainty: text });
+const RATED_CLAIMS_SCHEMA = claimsSchema({ severity: { type: "string", enum: SEVERITIES } });
 
 const DECISIONS_SCHEMA: JsonObject = {
   type: "object",
@@ -144,6 +158,12 @@ const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).joi
 export async function investigate(agent: Agent, target: Target, model: string): Promise<Claim[]> {
   const request = { prompt: await prompt("investigate", target), schema: CLAIMS_SCHEMA, cwd: target.worktree, model };
   return (await agent(request)).output.claims as Claim[];
+}
+
+/** Asks one model to review the change and to rate each claim itself, for a review that has no verifier. */
+export async function rate(agent: Agent, target: Target, model: string): Promise<Claim[]> {
+  const request = { prompt: await prompt("review", target), schema: RATED_CLAIMS_SCHEMA, cwd: target.worktree, model };
+  return ((await agent(request)).output.claims as Claim[]).map((claim) => ({ ...claim, by: model }));
 }
 
 /**
@@ -198,6 +218,33 @@ export async function verify(agent: Agent, target: Target, claims: PooledClaim[]
     model,
   };
   return (await agent(request)).output.verdicts as Decision[];
+}
+
+/**
+ * Turns the reviewers' own ratings into verdicts.
+ *
+ * Claims that different reviewers anchor in one file, within `near` lines of
+ * each other, count as one finding. It blocks when any of them does.
+ */
+export function merge(claims: PooledClaim[], near = 3): Decision[] {
+  const anchor = (claim: PooledClaim) => claim.evidence[0]!;
+  const blocking = (claim: PooledClaim) => claim.severity === "blocking";
+  const groups: { lead: PooledClaim; rest: PooledClaim[] }[] = [];
+  // Blocking claims are placed first, so the most severe claim leads its group and advice never decides how blockers group.
+  for (const claim of [...claims.filter(blocking), ...claims.filter((claim) => !blocking(claim))]) {
+    const distance = (group: { lead: PooledClaim }) => Math.abs(anchor(group.lead).line - anchor(claim).line);
+    const [nearest] = groups
+      .filter((group) => anchor(group.lead).file === anchor(claim).file && distance(group) <= near)
+      .filter((group) => [group.lead, ...group.rest].every((member) => member.by !== claim.by))
+      .sort((a, b) => distance(a) - distance(b));
+    if (nearest) nearest.rest.push(claim);
+    else groups.push({ lead: claim, rest: [] });
+  }
+  const rated = (claim: PooledClaim) => `Rated ${claim.severity} by ${claim.by}.`;
+  return groups.flatMap(({ lead, rest }): Decision[] => [
+    { claim: lead.id, verdict: blocking(lead) ? "block" : "advise", duplicate_of: "", reason: rated(lead) },
+    ...rest.map((member): Decision => ({ claim: member.id, verdict: "duplicate", duplicate_of: lead.id, reason: `${rated(member)} Anchored at the same place as ${lead.id}.` })),
+  ]);
 }
 
 /** Attaches each claim's verdict and decides whether the review is complete. */
