@@ -3,8 +3,7 @@
  *
  * Each reviewer is a model that reads the change and reports claims, which it
  * rates itself. Everything with an exact answer is code: whether a quote
- * exists, and which claims of different reviewers are the same finding. A
- * validator can then drop the findings that are not worth the author's time.
+ * exists, and which claims of different reviewers are the same finding.
  */
 
 import { readFile } from "node:fs/promises";
@@ -45,7 +44,7 @@ export interface DroppedClaim extends Claim {
   problem: string;
 }
 
-export const VERDICTS = ["block", "advise", "reject", "duplicate"] as const;
+export const VERDICTS = ["block", "advise", "duplicate"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 export interface JudgedClaim extends PooledClaim {
@@ -100,27 +99,10 @@ const CLAIMS_SCHEMA: JsonObject = {
   additionalProperties: false,
 };
 
-const VALIDATION_SCHEMA: JsonObject = {
-  type: "object",
-  properties: {
-    verdicts: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: { claim: text, keep: { type: "boolean" }, reason: text },
-        required: ["claim", "keep", "reason"],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ["verdicts"],
-  additionalProperties: false,
-};
-
-async function prompt(name: string, target: Target, extra = ""): Promise<string> {
-  const instructions = await readFile(new URL(`../prompts/${name}.md`, import.meta.url), "utf8");
+async function prompt(target: Target): Promise<string> {
+  const instructions = await readFile(new URL("../prompts/review.md", import.meta.url), "utf8");
   const list = (files: string[]) => files.map((file) => `- ${file}`).join("\n");
-  return [
+  const parts = [
     instructions,
     "## Change under review",
     `Base commit: ${target.base}\nHead commit: ${target.head}`,
@@ -129,15 +111,15 @@ async function prompt(name: string, target: Target, extra = ""): Promise<string>
     ...(target.prepared.length > 0 ? [`These commands were run in the checkout before you started, so what they fetched is there to read:\n${list(target.prepared)}`] : []),
     ...(target.leftOut.length > 0 ? [`Changed files that the diff leaves out, because they are generated or lockfiles:\n${list(target.leftOut)}`] : []),
     `\`\`\`diff\n${target.diff}\`\`\``,
-    extra,
-  ].join("\n\n");
+  ];
+  return `${parts.join("\n\n")}\n\n`;
 }
 
 const quoted = (text: string) => text.split("\n").map((line) => `> ${line}`).join("\n");
 
 /** Asks one model to review the change and to rate each of its claims. */
 export async function inspect(agent: Agent, target: Target, model: string): Promise<Claim[]> {
-  const request = { prompt: await prompt("review", target), schema: CLAIMS_SCHEMA, cwd: target.worktree, model };
+  const request = { prompt: await prompt(target), schema: CLAIMS_SCHEMA, cwd: target.worktree, model };
   return ((await agent(request)).output.claims as Omit<Claim, "by">[]).map((claim) => ({ ...claim, by: model }));
 }
 
@@ -213,26 +195,4 @@ export function merge(claims: PooledClaim[], near = 3): JudgedClaim[] {
     }
   }
   return claims.map((claim) => judged.get(claim.id)!);
-}
-
-/**
- * Asks one model which findings are not worth the author's time, and rejects those.
- *
- * The validator sees neither who raised a finding nor how it was rated. It can only drop: a finding
- * it keeps, or does not mention, stands as its reviewer rated it.
- */
-export async function validate(agent: Agent, target: Target, claims: JudgedClaim[], model: string): Promise<JudgedClaim[]> {
-  const findings = claims.filter((claim) => claim.verdict !== "duplicate").map(({ id, title, evidence, trigger, consequence }) => ({ id, title, evidence, trigger, consequence }));
-  const request = {
-    prompt: await prompt("validate", target, `## Findings\n\n\`\`\`json\n${JSON.stringify(findings, null, 2)}\n\`\`\``),
-    schema: VALIDATION_SCHEMA,
-    cwd: target.worktree,
-    model,
-  };
-  const verdicts = (await agent(request)).output.verdicts as { claim: string; keep: boolean; reason: string }[];
-  const dropped = new Map(verdicts.filter((verdict) => !verdict.keep).map((verdict) => [verdict.claim, verdict.reason]));
-  return claims.map((claim) => {
-    const reason = dropped.get(claim.id);
-    return reason === undefined || claim.verdict === "duplicate" ? claim : { ...claim, verdict: "reject", reason: `${reason} ${claim.reason}` };
-  });
 }

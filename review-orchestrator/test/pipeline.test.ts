@@ -151,11 +151,11 @@ test("a review keeps what one reviewer found when another fails, and is incomple
   assert.match(render(result, CONFIG.report), /Incomplete: 1 finding[^]*Part of this review is missing, because a model failed:\n\n- review fake\/broken/);
 });
 
-test("a review with no surviving claim does not call the validator", async () => {
+test("a review with no surviving claim is complete and has no findings", async () => {
   const { agent, requests } = scripted([INVENTED]);
   const target = await freeze(repository, "HEAD~1", "HEAD");
 
-  const result = await review(target, { ...CONFIG, validator: "fake/validator" }, agent);
+  const result = await review(target, CONFIG, agent);
   await release(repository, target);
 
   assert.equal(result.complete, true);
@@ -255,30 +255,6 @@ test("what two reviewers report at one place becomes one finding", async (contex
   for (const request of requests) assert.match(request.prompt, /Rate each claim yourself/);
   assert.match(errors, /merge: 1 block, 1 duplicate/);
   assert.match(output, /Complete: 1 finding from 2 claims[^]*## C2 · block · Totals ignore quantity[^]*Rated blocking by fake\/strict\.[^]*Also reported as C1\./);
-});
-
-test("a validator drops findings without seeing who raised them or how they were rated", async (context) => {
-  const requests: Request[] = [];
-  const nit = { ...REAL, title: "The sum starts at zero", evidence: [{ file: "total.js", line: 2, quote: "let sum = 0;" }] };
-  const agent: Agent = async (request) => {
-    requests.push(request);
-    const output =
-      request.model === "fake/reviewer"
-        ? { claims: [REAL, nit] }
-        : { verdicts: [{ claim: "C2", keep: false, reason: "Zero is the right start." }, { claim: "C9", keep: false, reason: "No such finding." }] };
-    return { output, usage: {}, raw: "" };
-  };
-
-  const { status, output, errors } = await runReview(context, agent, { reviewers: ["fake/reviewer"], validator: "fake/validator" });
-
-  assert.equal(status, 0);
-  assert.deepEqual(requests.map((request) => request.model), ["fake/reviewer", "fake/validator"]);
-  assert.match(requests[1]!.prompt, /"id": "C1"[^]*"id": "C2"/);
-  assert.doesNotMatch(requests[1]!.prompt.split("## Findings")[1]!, /fake\/reviewer|severity|blocking/);
-  assert.match(errors, /validate fake\/validator: 1 block, 1 reject/);
-  assert.match(output, /Complete: 1 finding from 2 claims\. 1 rejected/);
-  assert.match(output, /## C1 · block · Totals ignore quantity/);
-  assert.doesNotMatch(output, /The sum starts at zero/);
 });
 
 test("the review command explains a config that still names investigators", async (context) => {

@@ -94,7 +94,7 @@ test("the report shows findings with their evidence, and counts the rest", () =>
 
   const report = render(review, ["block"]);
 
-  assert.match(report, /Incomplete: 1 finding from 3 claims\. 0 rejected, 1 duplicate, 0 dropped/);
+  assert.match(report, /Incomplete: 1 finding from 3 claims\. 1 duplicate, 0 dropped/);
   assert.match(report, /Part of this review is missing, because a model failed:\n\n- review fake\/c: timed out/);
   assert.match(report, /## C1 · block · Claim C1\n\n`src\/total\.js:4`/);
   assert.match(report, /Also reported as C2\./);

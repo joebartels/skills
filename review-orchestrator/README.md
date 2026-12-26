@@ -29,12 +29,11 @@ Name the models in a JSON file:
 ```json
 {
   "reviewers": ["<provider/model#variant>", "<provider/model#variant>"],
-  "validator": "<provider/model#variant>",
   "report": ["block", "advise"]
 }
 ```
 
-Each reviewer reviews the whole change on its own, and reviewers from different vendors find different problems. The validator is optional. It reads the reviewers' findings and drops the ones that are not worth the author's time.
+Each reviewer reviews the whole change on its own, and reviewers from different vendors find different problems. Nothing rates their claims after them: each reviewer says itself whether a claim blocks.
 
 The models read only the checkout. To let them read the sources of dependencies too, add commands that fetch them into the checkout:
 
@@ -56,13 +55,12 @@ It reviews the commits from the merge base of `--base` up to `--head`, which def
 2. **Review.** Each reviewer reads the checkout and returns claims, each with quoted evidence and its own rating, `blocking` or `advice`.
 3. **Pool.** Code looks up every quote in the cited file, corrects its line number, and drops a claim whose quote is not there.
 4. **Merge.** Code turns the ratings into verdicts. Claims that different reviewers anchor in one file within three lines of each other become one finding, which blocks when any of them does, and the others are marked `duplicate`.
-5. **Validate.** With a validator, one model sees the findings without their ratings or their reviewers. It can only drop a finding, which becomes `reject`, and one it does not mention stands.
 
 A reviewer that fails makes the review incomplete, while the claims of the others are kept.
 
 While it runs, the command prints one line per stage to standard error: the claims of each reviewer, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
 
-Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Adding or changing the validator reuses the saved reviews. The prompts are in [prompts/](prompts).
+Each model answer is saved under `steps/` in that directory, keyed by the commit, the prompt, the schema and the model. A rerun with the same inputs replays the saved answers, so it reproduces the report exactly and calls no model. Adding a reviewer reuses the saved reviews of the others. The prompts are in [prompts/](prompts).
 
 ## Compare configs
 
@@ -104,7 +102,7 @@ node src/bin.ts eval --cases <file> --grader <provider/model#variant> --config <
 Each config reviews every selected case. The command fetches only the two commits of a case, so later fixes are not on disk. The grader model then matches each claim to a known issue without seeing verdicts or statuses, and code counts the rest. The scorecard has one column per config:
 
 - reviews completed
-- blocking issues that a reviewer claimed, that reached the report, and that the report marked blocking
+- blocking issues that the report found, and that it marked blocking
 - advice issues found, and how many of them were marked blocking
 - findings reported, how many are known to be wrong, and how many nobody has checked, each with its count of blocking findings
 - clean reviews with a blocking finding

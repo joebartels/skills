@@ -178,8 +178,6 @@ interface Finding {
 interface Tally {
   /** The confirmed issues of the case. */
   known: Issue[];
-  /** Confirmed issues that a reviewer claimed, whether or not a validator then dropped the claim. */
-  claimed: Issue[];
   /** Confirmed issues that a finding in the report matches. */
   found: Issue[];
   /** Confirmed issues that a blocking finding matches. */
@@ -198,7 +196,6 @@ function tally(kase: Case, outcome: Outcome, config: Config): Tally {
   const matchedBy = (group: Finding[]) => known.filter((issue) => group.some((finding) => finding.issues.includes(issue)));
   return {
     known,
-    claimed: matched(claims).filter((issue) => known.includes(issue)),
     found: matchedBy(findings),
     blocked: matchedBy(findings.filter(isBlocking)),
     findings,
@@ -267,7 +264,6 @@ function measures(run: Run, counted: Tally[]): [string, string][] {
   const used = (key: keyof Usage) => sum(run.outcomes.map((outcome) => outcome.usage[key]));
   return [
     ["Reviews completed", of(complete.filter(Boolean).length, complete.length)],
-    ["Blocking issues claimed by a reviewer", of(issues((one) => one.claimed, severe), issues((one) => one.known, severe))],
     ["Blocking issues found", of(issues((one) => one.found, severe), issues((one) => one.known, severe))],
     ["Blocking issues marked blocking", of(issues((one) => one.blocked, severe), issues((one) => one.known, severe))],
     ["Advice issues found", of(issues((one) => one.found, mild), issues((one) => one.known, mild))],
@@ -287,8 +283,7 @@ function notesFor(outcome: Outcome, counted: Tally): string[] {
   const titled = (finding: Finding) => `${name} ${finding.claim.id}, ${finding.claim.title}`;
   return [
     ...(outcome.review?.complete ? [] : [`${name}: the review is incomplete`]),
-    ...counted.known.filter((issue) => !counted.claimed.includes(issue)).map((issue) => `${name}: no claim for ${issue.id}, ${issue.summary}`),
-    ...counted.claimed.filter((issue) => !counted.found.includes(issue)).map((issue) => `${name}: ${issue.id} was claimed and not reported`),
+    ...counted.known.filter((issue) => !counted.found.includes(issue)).map((issue) => `${name}: no finding for ${issue.id}, ${issue.summary}`),
     ...counted.findings.filter(isWrong).map((finding) => `${titled(finding)}: matches an issue that was declined or shown to be false`),
     ...counted.findings.filter(isUnchecked).map((finding) => `${titled(finding)}: matches no known issue, and nobody has checked it`),
   ];

@@ -4,7 +4,7 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 
 import type { Config } from "./config.ts";
 import { type Agent, OpencodeError } from "./opencode.ts";
-import { type Claim, type DroppedClaim, inspect, type JudgedClaim, merge, pool, type PooledClaim, type Review, validate, VERDICTS } from "./review.ts";
+import { type Claim, type DroppedClaim, inspect, type JudgedClaim, merge, pool, type PooledClaim, type Review, VERDICTS } from "./review.ts";
 import type { Target } from "./target.ts";
 
 const State = Annotation.Root({
@@ -46,13 +46,10 @@ export async function review(target: Target, config: Config, agent: Agent, log: 
       log(`pool: ${result.pooled.length} kept, ${result.dropped.length} dropped for evidence that was not found`);
       return result;
     })
-    .addNode("merge", async (state) => {
+    .addNode("merge", (state) => {
       const judged = merge(state.pooled);
       log(`merge: ${tally(judged)}`);
-      // The validator is optional, and is not called when there is nothing to validate.
-      const { validator } = config;
-      if (!validator || judged.length === 0) return { judged };
-      return { judged: await timed("validate", validator, validate(agent, target, judged, validator), tally) };
+      return { judged };
     })
     .addEdge(START, "inspect")
     .addEdge("inspect", "pool")

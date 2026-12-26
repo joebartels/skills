@@ -22,7 +22,7 @@ function summary(review: Review, findings: number): string {
   const status = review.complete ? "Complete" : "Incomplete";
   return (
     `${status}: ${findings} ${findings === 1 ? "finding" : "findings"} from ${review.claims.length + review.dropped.length} claims. ` +
-    `${count("reject")} rejected, ${count("duplicate")} duplicate, ${review.dropped.length} dropped for evidence that was not found.`
+    `${count("duplicate")} duplicate, ${review.dropped.length} dropped for evidence that was not found.`
   );
 }
 
