@@ -32,3 +32,20 @@ jobs:
       - run: python3 -m unittest discover -s tests/go-quality-build -p 'test*.py'
       - run: python3 -m unittest discover -s tests/go-quality-review -p 'test*.py'
       - run: python3 tests/go-quality-review/go-quality-report/evals/test_grade.py
+
+  review-orchestrator:
+    name: Review orchestrator (${{ github.event_name }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: review-orchestrator
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run check
+      # The tests of the OpenCode call run against a real OpenCode service.
+      - run: npm install --global @opencode/cli@2.6.7
+      - run: npm test

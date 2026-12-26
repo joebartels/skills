@@ -1,0 +1,27 @@
+{
+  "name": "review-orchestrator",
+  "version": "0.1.0",
+  "description": "Orchestrate code reviews across models through OpenCode.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "review-orchestrator": "src/bin.ts"
+  },
+  "scripts": {
+    "check": "tsc",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@langchain/langgraph": "^1.8.2",
+    "@opencode/client": "^2.6.7",
+    "ajv": "^8.20.0",
+    "commander": "^15.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
+  }
+}
