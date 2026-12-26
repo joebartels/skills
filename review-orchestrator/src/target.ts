@@ -1,13 +1,13 @@
 /** Freeze a changeset: exact commits, the diff between them, and a checkout of the head to read. */
 
-import { execFile } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 
-/** Git could not resolve or check out the changeset. */
-export class GitError extends Error {}
+/** The changeset could not be resolved, checked out or prepared. */
+export class TargetError extends Error {}
 
 export interface Target {
   /** The commit the change started from: the merge base of the two refs. */
@@ -22,6 +22,8 @@ export interface Target {
   diff: string;
   /** A detached checkout of head. */
   worktree: string;
+  /** The commands that were run in the checkout, in order. */
+  prepared: string[];
 }
 
 export async function git(repository: string, ...args: string[]): Promise<string> {
@@ -30,7 +32,7 @@ export async function git(repository: string, ...args: string[]): Promise<string
     return stdout;
   } catch (error) {
     const { stderr, message } = error as { stderr?: string; message: string };
-    throw new GitError(`git ${args[0]} failed: ${(stderr || message).trim()}`);
+    throw new TargetError(`git ${args[0]} failed: ${(stderr || message).trim()}`);
   }
 }
 
@@ -53,7 +55,25 @@ export async function pin(repository: string, baseCommit: string, headCommit: st
   const generated = files.length > 0 ? await generatedFiles(worktree, files) : new Set<string>();
   const leftOut = files.filter((file) => generated.has(file) || LOCKFILES.has(basename(file)));
   const diff = await git(worktree, "diff", baseCommit, headCommit, "--", ".", ...leftOut.map((file) => `:(exclude,literal)${file}`));
-  return { base: baseCommit, head: headCommit, intent, files, leftOut, diff, worktree };
+  return { base: baseCommit, head: headCommit, intent, files, leftOut, diff, worktree, prepared: [] };
+}
+
+/**
+ * Runs the config's commands in the checkout, so that what they fetch is there for the models to read.
+ *
+ * The commands come from the user's own config and run with the user's rights, in a checkout of the
+ * change under review. They are meant to fetch, such as `go mod vendor`, not to run the change.
+ */
+export async function prepare(target: Target, commands: string[]): Promise<Target> {
+  for (const command of commands) {
+    try {
+      await promisify(exec)(command, { cwd: target.worktree, maxBuffer: 256 * 1024 * 1024 });
+    } catch (error) {
+      const { stderr, message } = error as { stderr?: string; message: string };
+      throw new TargetError(`prepare command failed: ${command}: ${(stderr || message).trim()}`);
+    }
+  }
+  return { ...target, prepared: commands };
 }
 
 /** The files that .gitattributes marks as generated, or as having no useful diff. */

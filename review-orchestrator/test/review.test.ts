@@ -25,7 +25,7 @@ beforeEach(async () => {
   const worktree = await mkdtemp(join(tmpdir(), "review-orchestrator-test-"));
   await mkdir(join(worktree, "src"));
   await writeFile(join(worktree, "src", "total.js"), SOURCE);
-  target = { base: "b".repeat(40), head: "a".repeat(40), intent: "", files: ["src/total.js"], leftOut: [], diff: "", worktree };
+  target = { base: "b".repeat(40), head: "a".repeat(40), intent: "", files: ["src/total.js"], leftOut: [], diff: "", worktree, prepared: [] };
 });
 
 afterEach(() => rm(target.worktree, { recursive: true, force: true }));

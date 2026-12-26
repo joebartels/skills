@@ -14,7 +14,7 @@ import { type Agent, OpencodeError, type Request } from "../src/opencode.ts";
 import { stored } from "../src/store.ts";
 import { freeze, git, release } from "../src/target.ts";
 
-const CONFIG = { investigators: ["fake/finder#high"], verifier: "fake/judge", report: ["block" as const, "advise" as const] };
+const CONFIG = { investigators: ["fake/finder#high"], verifier: "fake/judge", report: ["block" as const, "advise" as const], prepare: [] };
 
 const REAL = {
   title: "Totals ignore quantity",
@@ -94,6 +94,33 @@ test("reviewers get the author's words, and generated files and lockfiles by nam
   assert.match(target.diff, /total\.js/);
   assert.doesNotMatch(target.diff, /generated = 1|lockfileVersion/);
   assert.match(requests[0]!.prompt, /> Stop counting[^]*leaves out[^]*- api\.gen\.js\n- package-lock\.json/);
+});
+
+test("the review command runs the config's commands in the checkout and tells the models", async (context) => {
+  const { agent, requests } = scripted([REAL], block);
+  const fetched: boolean[] = [];
+  const watching: Agent = (request) => {
+    fetched.push(existsSync(join(request.cwd, "deps.txt")));
+    return agent(request);
+  };
+
+  const { status } = await runReview(context, watching, { ...CONFIG, prepare: ["echo fetched > deps.txt"] });
+
+  assert.equal(status, 0);
+  assert.deepEqual(fetched, [true, true]);
+  assert.equal(existsSync(join(repository, "deps.txt")), false);
+  for (const request of requests) assert.match(request.prompt, /These commands were run in the checkout[^]*\n- echo fetched > deps\.txt/);
+});
+
+test("the review command fails and removes its checkout when a command of the config fails", async (context) => {
+  const { agent, requests } = scripted([REAL], block);
+
+  const { status, errors } = await runReview(context, agent, { ...CONFIG, prepare: ["echo no network >&2; exit 3"] });
+
+  assert.equal(status, 1);
+  assert.match(errors, /prepare command failed: echo no network >&2; exit 3: no network/);
+  assert.equal(requests.length, 0);
+  assert.deepEqual((await git(repository, "worktree", "list", "--porcelain")).match(/^worktree /gm)?.length, 1);
 });
 
 test("a review sends the verifier only the claims whose evidence exists", async () => {

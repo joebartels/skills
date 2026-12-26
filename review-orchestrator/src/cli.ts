@@ -10,7 +10,7 @@ import { type Agent, opencode, OpencodeError } from "./opencode.ts";
 import { answered, passed, probe, type Report } from "./probe.ts";
 import { render } from "./report.ts";
 import { stored } from "./store.ts";
-import { freeze, git, GitError, release } from "./target.ts";
+import { freeze, git, prepare, release, TargetError } from "./target.ts";
 
 interface ReviewFlags {
   config: string;
@@ -73,11 +73,11 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
         const [base, head] = [target.base.slice(0, 12), target.head.slice(0, 12)];
         if (target.files.length === 0) {
           // Without this, a review of nothing would read as a clean review.
-          throw new GitError(`nothing to review: ${flags.head} (${head}) has no changes since ${flags.base} (${base}). Check out the branch to review, or name it with --head. Uncommitted edits are not reviewed.`);
+          throw new TargetError(`nothing to review: ${flags.head} (${head}) has no changes since ${flags.base} (${base}). Check out the branch to review, or name it with --head. Uncommitted edits are not reviewed.`);
         }
         console.error(`reviewing ${base}..${head}: ${target.files.length} ${target.files.length === 1 ? "file" : "files"} changed`);
         const bounded: Agent = (request) => agent({ ...request, timeoutSeconds: flags.timeout, signal: interrupt.signal });
-        const result = await review(target, config, stored(bounded, join(out, "steps"), target.head), console.error);
+        const result = await review(await prepare(target, config.prepare), config, stored(bounded, join(out, "steps"), target.head), console.error);
         const markdown = render(result, config.report);
         await mkdir(out, { recursive: true });
         await writeFile(join(out, "review.json"), `${JSON.stringify(result, null, 2)}\n`);
@@ -126,7 +126,7 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
   try {
     await program.parseAsync(args, { from: "user" });
   } catch (error) {
-    if (!(error instanceof OpencodeError || error instanceof ConfigError || error instanceof CaseError || error instanceof GitError)) throw error;
+    if (!(error instanceof OpencodeError || error instanceof ConfigError || error instanceof CaseError || error instanceof TargetError)) throw error;
     console.error(`error: ${error.message}`);
     status = 1;
   } finally {

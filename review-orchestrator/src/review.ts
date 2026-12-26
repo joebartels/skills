@@ -131,6 +131,7 @@ async function prompt(name: string, target: Target, extra = ""): Promise<string>
     `Base commit: ${target.base}\nHead commit: ${target.head}`,
     ...(target.intent ? [`What the author says it does:\n\n${quoted(target.intent)}`] : []),
     `Changed files:\n${list(target.files.filter((file) => !target.leftOut.includes(file)))}`,
+    ...(target.prepared.length > 0 ? [`These commands were run in the checkout before you started, so what they fetched is there to read:\n${list(target.prepared)}`] : []),
     ...(target.leftOut.length > 0 ? [`Changed files that the diff leaves out, because they are generated or lockfiles:\n${list(target.leftOut)}`] : []),
     `\`\`\`diff\n${target.diff}\`\`\``,
     extra,

@@ -14,6 +14,8 @@ export interface Config {
   verifier: string;
   /** The verdicts shown as findings in the report. */
   report: Verdict[];
+  /** Shell commands run in the checkout before the models read it, such as one that fetches dependency sources. */
+  prepare: string[];
 }
 
 export async function loadConfig(path: string): Promise<Config> {
@@ -23,7 +25,7 @@ export async function loadConfig(path: string): Promise<Config> {
   } catch (error) {
     throw new ConfigError(`cannot read config ${path}: ${(error as Error).message}`);
   }
-  const { investigators, verifier, report = ["block", "advise"] } = config;
+  const { investigators, verifier, report = ["block", "advise"], prepare = [] } = config;
   if (!Array.isArray(investigators) || investigators.length === 0 || !investigators.every(isText)) {
     throw new ConfigError(`${path}: "investigators" must be a list of at least one model id`);
   }
@@ -31,7 +33,8 @@ export async function loadConfig(path: string): Promise<Config> {
   if (!Array.isArray(report) || !report.every((verdict) => verdict === "block" || verdict === "advise")) {
     throw new ConfigError(`${path}: "report" may list "block" and "advise"`);
   }
-  return { investigators, verifier, report };
+  if (!Array.isArray(prepare) || !prepare.every(isText)) throw new ConfigError(`${path}: "prepare" must be a list of shell commands`);
+  return { investigators, verifier, report, prepare };
 }
 
 function isText(value: unknown): value is string {

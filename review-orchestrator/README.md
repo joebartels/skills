@@ -34,6 +34,14 @@ Name the model for each role in a JSON file:
 }
 ```
 
+The models read only the checkout. To let them read the sources of dependencies too, add commands that fetch them into the checkout:
+
+```json
+{ "prepare": ["go mod vendor"] }
+```
+
+Each command runs in a shell with your rights, in the temporary checkout of the change under review, before any model starts. Use commands that fetch and do not run the change's own code. The models are told which commands ran.
+
 Then run the review from inside the repository that holds the change:
 
 ```sh

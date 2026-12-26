@@ -15,7 +15,7 @@ import { review } from "./graph.ts";
 import { type Agent, type JsonObject, OpencodeError } from "./opencode.ts";
 import type { JudgedClaim, Review } from "./review.ts";
 import { stored } from "./store.ts";
-import { git, GitError, pin, release, type Target } from "./target.ts";
+import { git, pin, prepare, release, type Target, TargetError } from "./target.ts";
 
 /** The benchmark file is missing or malformed, or no case in it was selected. */
 export class CaseError extends Error {}
@@ -123,11 +123,11 @@ export async function evaluate(kase: Case, run: number, config: Config, grader: 
       usage.cached += Number((result.usage.cache as { read?: number } | undefined)?.read) || 0;
       return result;
     };
-    const result = await review(checkout.target, config, metered);
+    const result = await review(await prepare(checkout.target, config.prepare), config, metered);
     const matches = await match(saved, checkout.target, kase.issues, result.claims, grader);
     return { case: kase.id, run, review: result, matches, usage };
   } catch (error) {
-    if (!(error instanceof OpencodeError || error instanceof GitError)) throw error;
+    if (!(error instanceof OpencodeError || error instanceof TargetError)) throw error;
     return { case: kase.id, run, error: error.message, matches: {}, usage };
   } finally {
     if (checkout) await release(checkout.repository, checkout.target);
