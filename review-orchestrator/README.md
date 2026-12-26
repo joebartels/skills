@@ -45,8 +45,8 @@ It reviews the commits from the merge base of `--base` up to `--head`, which def
 1. **Freeze.** Resolve both commits and check out the head in a temporary worktree. The reviewers get the diff and the commit messages as the author's account of the change. Lockfiles, and files that `.gitattributes` marks `linguist-generated` or `-diff`, are named but left out of the diff.
 2. **Investigate.** Each investigator reads the checkout and returns claims, each with quoted evidence.
 3. **Pool.** Code looks up every quote in the cited file, corrects its line number, and drops a claim whose quote is not there.
-4. **Verify.** The verifier, which does not see who made a claim, returns one verdict for each: `block`, `advise`, `reject`, `duplicate` or `hold`.
-5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete. So does an investigator that fails, while the claims of the others are kept.
+4. **Verify.** The verifier, which does not see who made a claim, judges each claim in a call of its own, four at a time, and returns `block`, `advise`, `reject`, `duplicate` or `hold`. Judged together, a claim got a few seconds and its verdict shifted with the claims beside it.
+5. **Reconcile.** Code attaches the verdicts. A claim that is held or has no usable verdict makes the review incomplete. So does an investigator or a verifier call that fails, while the other claims and verdicts are kept.
 
 While it runs, the command prints one line per stage to standard error: the claims of each investigator, how many survived pooling, and the verdicts. It then prints a Markdown report and writes it with `review.json`, which lists every claim and its verdict, to `review-orchestrator/` inside the git directory, or to `--out`. `report` chooses which verdicts the Markdown shows as findings, and defaults to both. The command exits 0 for a complete review, whatever it found, and 1 when the review is incomplete or a model failed.
 

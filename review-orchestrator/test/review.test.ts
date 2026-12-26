@@ -98,6 +98,13 @@ test("a review is incomplete while a claim is held", () => {
   assert.equal(review.complete, false);
 });
 
+test("a duplicate of a duplicate leads to the claim that was judged", () => {
+  const review = reconcile(target, pooledClaims(3), [], [decision("C1", "advise"), decision("C2", "duplicate", "C1"), decision("C3", "duplicate", "C2")]);
+
+  assert.equal(review.complete, true);
+  assert.deepEqual(review.claims.map((judged) => judged.duplicate_of), [undefined, "C1", "C1"]);
+});
+
 test("a duplicate of a claim that was not judged is left unverified", () => {
   const decisions = [decision("C1", "duplicate", "C2"), decision("C2", "duplicate", "C1"), decision("C3", "duplicate", "C9")];
 

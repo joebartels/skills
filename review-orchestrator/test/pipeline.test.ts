@@ -48,13 +48,15 @@ afterEach(async () => {
   await rm(repository, { recursive: true, force: true });
 });
 
-/** Answers investigators with claims and the verifier with verdicts, and records what it was asked. */
-function scripted(claims: object[], verdicts: object[]) {
+/** Answers investigators with claims and the verifier with the verdict scripted for the claim it is asked about, and records what it was asked. */
+function scripted(claims: object[], verdicts: { claim: string; [key: string]: string }[]) {
   const requests: Request[] = [];
   const agent: Agent = async (request) => {
     requests.push(request);
-    const output = "claims" in (request.schema.properties as object) ? { claims } : { verdicts };
-    return { output, usage: {}, raw: "" };
+    if ("claims" in (request.schema.properties as object)) return { output: { claims }, usage: {}, raw: "" };
+    const id = /## Claim to judge[^]*?"id": "(C\d+)"/.exec(request.prompt)![1];
+    const { claim: _, ...verdict } = verdicts.find((entry) => entry.claim === id) ?? { claim: id, verdict: "reject", duplicate_of: "", reason: "Not scripted." };
+    return { output: verdict, usage: {}, raw: "" };
   };
   return { agent, requests };
 }
@@ -128,6 +130,39 @@ test("a review keeps what one investigator found when another fails, and is inco
   assert.deepEqual(result.failures, ["investigate fake/broken: provider.rate-limit: slow down"]);
   assert.equal(result.complete, false);
   assert.match(render(result, CONFIG.report), /Incomplete: 1 finding[^]*Part of this review is missing, because a model failed:\n\n- investigate fake\/broken/);
+});
+
+test("each claim is verified in its own call, which names the earlier claims", async () => {
+  const second = { ...REAL, title: "The loop also ignores discounts" };
+  const { agent, requests } = scripted([REAL, second], [...block, { claim: "C2", verdict: "duplicate", duplicate_of: "C1", reason: "Same loop." }]);
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+
+  const result = await review(target, CONFIG, agent);
+  await release(repository, target);
+
+  assert.deepEqual(result.claims.map((claim) => [claim.id, claim.verdict]), [["C1", "block"], ["C2", "duplicate"]]);
+  const [first, later] = requests.filter((request) => request.model === "fake/judge").map((request) => request.prompt.split("## Claim to judge")[1]!);
+  assert.doesNotMatch(first!, /Earlier claims|ignores discounts/);
+  assert.match(later!, /ignores discounts[^]*## Earlier claims\n\n- C1, total\.js:3: /);
+});
+
+test("a verifier call that fails leaves its claim without a verdict and keeps the others", async (context) => {
+  const second = { ...REAL, title: "The loop also ignores discounts" };
+  const { agent } = scripted([REAL, second], block);
+  const flaky: Agent = async (request) => {
+    if (request.prompt.includes('## Claim to judge') && /## Claim to judge[^]*?"id": "C2"/.test(request.prompt)) throw new OpencodeError("provider.rate-limit: slow down");
+    return agent(request);
+  };
+  const lines: string[] = [];
+  const target = await freeze(repository, "HEAD~1", "HEAD");
+
+  const result = await review(target, CONFIG, flaky, (line) => lines.push(line));
+  await release(repository, target);
+
+  assert.deepEqual(result.claims.map((claim) => claim.verdict), ["block", "unverified"]);
+  assert.deepEqual(result.failures, ["verify C2: provider.rate-limit: slow down"]);
+  assert.equal(result.complete, false);
+  assert.ok(lines.includes("failed verify C2: provider.rate-limit: slow down"));
 });
 
 test("a review with no surviving claim does not call the verifier", async () => {
@@ -208,7 +243,8 @@ test("the review command refuses a change with nothing in it", async (context) =
 });
 
 test("the review command fails when a claim is left without a verdict", async (context) => {
-  const { status, output } = await runReview(context, scripted([REAL], []).agent);
+  const lost = [{ claim: "C1", verdict: "duplicate", duplicate_of: "C9", reason: "Same as another." }];
+  const { status, output } = await runReview(context, scripted([REAL], lost).agent);
 
   assert.equal(status, 1);
   assert.match(output, /Incomplete: 0 findings/);
