@@ -8,8 +8,9 @@ Reusable skills for Claude Code, Codex, and OpenCode v2. Each collection lives i
 | --- | --- |
 | [go-quality-review](plugins/go-quality-review/README.md) | Graded Go code reviews across focused quality topics. |
 | [go-quality-build](plugins/go-quality-build/README.md) | Go authoring guidance for design, modules, builds, testing and runtime behavior. |
+| [review-orchestrator](plugins/review-orchestrator/README.md) | Code reviews by several models at once through OpenCode, with a skill for running one and acting on it. |
 
-The [Go review guide](docs/go-quality-review/README.md) covers grading and review contracts. The [Go build authoring guide](docs/go-quality-build/README.md) covers writing and validating focused skills. Installation examples below use `go-quality-review`; substitute `go-quality-build` to load that collection.
+The [Go review guide](docs/go-quality-review/README.md) covers grading and review contracts. The [Go build authoring guide](docs/go-quality-build/README.md) covers writing and validating focused skills. Installation examples below use `go-quality-review`; substitute another package name to load that collection.
 
 ## Use the skills
 
@@ -63,8 +64,10 @@ python3 -m unittest discover -s tests -p 'test*.py'
 python3 -m unittest discover -s tests/go-quality-build -p 'test_*.py'
 python3 tests/go-quality-review/test_layout.py
 python3 tests/go-quality-review/go-quality-report/evals/test_grade.py
+(cd plugins/review-orchestrator/skills/multi-model-review/cli && npm ci && npm run check && npm test)
 claude plugin validate ./plugins/go-quality-review
 claude plugin validate ./plugins/go-quality-build
+claude plugin validate ./plugins/review-orchestrator
 claude plugin validate .
 ```
 
