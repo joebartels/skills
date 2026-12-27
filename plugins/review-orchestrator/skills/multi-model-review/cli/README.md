@@ -6,8 +6,9 @@ It needs OpenCode 2 and Node.js 22.18 or later, which runs the TypeScript source
 
 ## Set up
 
+From this directory:
+
 ```sh
-cd review-orchestrator
 npm install
 opencode models
 ```
@@ -46,7 +47,7 @@ Each command runs in a shell with your rights, in the temporary checkout of the 
 Then run the review from inside the repository that holds the change:
 
 ```sh
-node <path to>/review-orchestrator/src/bin.ts review --config <file> --base main
+node <path to>/cli/src/bin.ts review --config <file> --base main
 ```
 
 It reviews the commits from the merge base of `--base` up to `--head`, which defaults to `HEAD`. Uncommitted edits are not part of the review, and the command fails when there is no change between the two. The stages are in [review.ts](src/review.ts), wired together as a LangGraph graph in [graph.ts](src/graph.ts):

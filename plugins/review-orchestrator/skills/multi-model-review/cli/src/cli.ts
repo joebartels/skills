@@ -58,7 +58,7 @@ export async function main(args: string[], agent: Agent = opencode): Promise<num
   program
     .command("review")
     .description("review the change between two commits of the repository in the current directory")
-    .requiredOption("--config <file>", "JSON file that names the model for each role")
+    .requiredOption("--config <file>", "JSON file that names the reviewer models")
     .requiredOption("--base <ref>", "branch, tag or commit the change starts from")
     .option("--head <ref>", "branch, tag or commit to review", "HEAD")
     .option("--out <dir>", "where the report and saved steps go (default: review-orchestrator in the git directory)")
